@@ -29,6 +29,10 @@ import numpy as np
 _SAME_T = 1e-9
 
 
+class ArbitrageError(ValueError):
+    """The surface has static arbitrage where it was quoted, so it has no local volatility there."""
+
+
 @dataclass(frozen=True)
 class Slice:
     """One expiry: raw SVI, the quoted range of k, and the forward and discount factor."""
@@ -60,6 +64,15 @@ class Slice:
         root = np.sqrt(y * y + self.sigma**2)
         w = self.a + self.b * (self.rho * y + root)
         return w, self.b * (self.rho + y / root), self.b * self.sigma**2 / root**3
+
+
+@dataclass(frozen=True)
+class LocalVolGrid:
+    """Inputs of `price_local_vol`."""
+
+    k: np.ndarray
+    times: np.ndarray
+    vols: np.ndarray  # one row per time step
 
 
 @dataclass(frozen=True)
@@ -143,3 +156,50 @@ class Surface:
         with np.errstate(divide="ignore", invalid="ignore"):
             g = (1 - k * dw / (2 * w)) ** 2 - dw**2 / 4 * (1 / w + 0.25) + ddw / 2
             return np.where((w > 0) & (g > 0) & (dw_dt > 0), dw_dt / g, np.nan)
+
+    def quoted(self, T: float) -> tuple[float, float]:
+        """The range of k quoted at both neighbouring expiries."""
+        before, after, _ = self._around(T)
+        before = before or after
+        return max(before.k_min, after.k_min), min(before.k_max, after.k_max)
+
+    def time_steps(self, steps_per_year: int, last: float | None = None, at_least: int = 1):
+        """Step ends up to `last`, with every expiry on a step.
+
+        Steps are at most 1/steps_per_year long, and each stretch between expiries has at least
+        `at_least` of them, so that short expiries are not simulated in a handful of steps.
+        """
+        if steps_per_year < 1 or at_least < 1:
+            raise ValueError("steps_per_year and at_least must be at least 1")
+        last = self.last_expiry if last is None else last
+        self._around(last)
+        ends, start = [], 0.0
+        for stop in [*(s.T for s in self.slices if s.T < last - _SAME_T), last]:
+            n = max(at_least, math.ceil((stop - start) * steps_per_year - 1e-9))
+            ends.append(start + (stop - start) * np.arange(1, n + 1) / n)
+            ends[-1][-1] = stop
+            start = stop
+        return np.concatenate(ends)
+
+    def local_vol(self, times, n_k: int = 1601) -> LocalVolGrid:
+        """Local volatility at the middle of every time step.
+
+        Raises ArbitrageError if it does not exist somewhere both neighbouring expiries were
+        quoted. It is held flat outside that range.
+        """
+        times = np.asarray(times, dtype=float)
+        k = np.linspace(min(s.k_min for s in self.slices), max(s.k_max for s in self.slices), n_k)
+        rows = []
+        for start, stop in zip(np.concatenate([[0.0], times[:-1]]), times, strict=True):
+            T = 0.5 * (start + stop)
+            v = self.local_variance(k, T)
+            lo, hi = self.quoted(T)
+            inside = np.flatnonzero((k >= lo) & (k <= hi))
+            bad = inside[np.isnan(v[inside])]
+            if bad.size:
+                raise ArbitrageError(
+                    f"no local volatility at T = {T:.4g}, k = {k[bad[0]]:.3g}: the surface "
+                    "has static arbitrage inside the quoted range (run `vsl check`)"
+                )
+            rows.append(np.sqrt(v[np.clip(np.arange(k.size), inside[0], inside[-1])]))
+        return LocalVolGrid(k, times, np.array(rows))

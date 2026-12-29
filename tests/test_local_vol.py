@@ -10,7 +10,7 @@ import pytest
 import mcpricer
 from mcpricer import OptionType, PathContract, PathPayoff, price_local_vol
 from mcpricer.local_vol import _black, implied_vol
-from mcpricer.surface import Slice, Surface
+from mcpricer.surface import ArbitrageError, Slice, Surface
 
 DATA = Path(__file__).parent / "data"
 FIT, MARKET = DATA / "vollens_fit.json", DATA / "vollens_market.json"
@@ -91,6 +91,34 @@ def test_local_variance_matches_dupire_on_prices(vollens, k, T):
     c_k = (c(k + h, T) - c(k - h, T)) / (2 * h)
     c_kk = (c(k + h, T) - 2 * c(k, T) + c(k - h, T)) / h**2
     assert float(vollens.local_variance(k, T)) == pytest.approx(2 * c_t / (c_kk - c_k), rel=2e-3)
+
+
+def test_calendar_arbitrage_is_refused():
+    s = Surface(100.0, (flat_slice(0.5, 0.3), flat_slice(1.0, 0.2)))
+    with pytest.raises(ArbitrageError, match="T = 0.5"):
+        s.local_vol(s.time_steps(20))
+
+
+def test_butterfly_arbitrage_is_refused_only_where_quoted():
+    """Axel Vogt's smile (Gatheral and Jacquier 2014): butterfly for k in about [0.64, 1.26]."""
+    vogt = dict(a=-0.0410, b=0.1331, rho=0.3060, m=0.3586, sigma=0.4153)
+    wide = Surface(100.0, (flat_slice(1.0, 0.2, **vogt, k_min=-1.0, k_max=1.0),))
+    with pytest.raises(ArbitrageError, match="k = 0.6"):
+        wide.local_vol(wide.time_steps(20))
+    narrow = Surface(100.0, (flat_slice(1.0, 0.2, **vogt, k_min=-0.5, k_max=0.5),))
+    grid = narrow.local_vol(narrow.time_steps(20))
+    assert np.isfinite(grid.vols).all()
+
+
+def test_time_steps_hit_every_expiry(vollens):
+    t = vollens.time_steps(10, at_least=5)
+    for s in vollens.slices:
+        assert s.T in t
+    assert np.max(np.diff(t)) <= 0.1 + 1e-12
+    assert np.count_nonzero(t <= 0.1) == 5
+    assert vollens.time_steps(10, last=0.6)[-1] == 0.6
+    with pytest.raises(ValueError, match="outside"):
+        vollens.time_steps(10, last=2.5)
 
 
 # --- the simulator

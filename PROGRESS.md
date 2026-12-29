@@ -293,3 +293,12 @@ Reviewed, no change needed:
   threads identical; the new tests also pass under ASan + UBSan. Not run on macOS yet.
 - Next: run on a real SPY fit; Heston exotics on the same contracts; the hedging study (write its
   hypothesis and pass/fail test first).
+
+### Limit on extrapolated wings (2026-12-29)
+
+- First real SPY surface: repricing errors up to 9.6 vol points at T = 0.97. Two causes: arbitrage between
+  the separately fitted VolLens slices, and our own limit on extrapolated wings, which was set from the
+  range quoted at both neighbouring expiries. A narrowly quoted 0.504-year expiry therefore capped the
+  far puts of the 0.97-year one.
+- Fix: the limit now comes from the range quoted at either neighbour. 379 tests. The error on real
+  quotes has not been remeasured yet; use `vsl calibrate --joint` for the fit.

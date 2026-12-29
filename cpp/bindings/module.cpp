@@ -227,7 +227,7 @@ PYBIND11_MODULE(_core, m) {
         [](double k_min, double k_max, int n_k, std::vector<double> times,
            std::vector<double> forwards, std::vector<double> discounts, std::vector<double> vols,
            const std::vector<mcpricer::PathContract>& contracts, std::int64_t n_paths,
-           std::uint64_t seed, int n_threads) {
+           std::uint64_t seed, double control_vol, int n_threads) {
             const mcpricer::LocalVolModel model{k_min,
                                                 k_max,
                                                 n_k,
@@ -236,12 +236,12 @@ PYBIND11_MODULE(_core, m) {
                                                 std::move(discounts),
                                                 std::move(vols)};
             return mcpricer::price_local_vol(
-                model, contracts,
+                model, contracts, control_vol,
                 {.n_paths = n_paths, .seed = seed, .n_threads = n_threads});
         },
         py::kw_only(), py::arg("k_min"), py::arg("k_max"), py::arg("n_k"), py::arg("times"),
         py::arg("forwards"), py::arg("discounts"), py::arg("vols"), py::arg("contracts"),
-        py::arg("n_paths"), py::arg("seed"),
+        py::arg("n_paths"), py::arg("seed"), py::arg("control_vol") = 0.0,
         py::arg("n_threads") = 0, py::call_guard<py::gil_scoped_release>(),
         "Price contracts on one set of local-volatility paths (log-Euler, forward coordinates).\n\n"
         "vols holds one row of n_k volatilities per time step, on equally spaced log-moneyness\n"

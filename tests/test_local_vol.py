@@ -54,11 +54,19 @@ def simple(**change):
     return price_local_vol(**(args | change))
 
 
-def test_bit_identical_for_any_thread_count():
-    one = simple(n_threads=1)
+@pytest.mark.parametrize("control_vol", [0.0, 0.2])
+def test_bit_identical_for_any_thread_count(control_vol):
+    one = simple(control_vol=control_vol, n_threads=1)
     for n in (2, 3, 8):
-        many = simple(n_threads=n)
+        many = simple(control_vol=control_vol, n_threads=n)
         assert [(r.estimate, r.std_error) for r in many] == [(r.estimate, r.std_error) for r in one]
+
+
+def test_the_control_changes_the_noise_not_the_price():
+    for plain, controlled in zip(simple(), simple(control_vol=0.2), strict=True):
+        se = math.hypot(plain.std_error, controlled.std_error)
+        assert abs(plain.estimate - controlled.estimate) < 4 * se
+    assert simple(control_vol=0.2)[0].std_error < 0.5 * simple()[0].std_error
 
 
 @pytest.mark.parametrize(
@@ -70,6 +78,7 @@ def test_bit_identical_for_any_thread_count():
         (dict(forwards=[100.0, -1.0]), "forwards"),
         (dict(k_min=1.0), "k_min"),
         (dict(contracts=[]), "at least one contract"),
+        (dict(control_vol=-0.1), "control_vol"),
     ],
 )
 def test_bad_input(change, message):

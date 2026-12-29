@@ -35,9 +35,11 @@ struct PathContract {
     int monitor_every; // Asian and barrier: dates are every this many steps, ending at expiry
 };
 
-// Prices every contract on the same paths. The results are bit-identical for any n_threads.
+// Prices every contract on the same paths. control_vol > 0 adds a control variate to each: the
+// vanilla with the same strike and expiry on a constant-vol path driven by the same normals,
+// whose price is exact. The results are bit-identical for any n_threads.
 std::vector<PricingResult> price_local_vol(const LocalVolModel& model,
                                            const std::vector<PathContract>& contracts,
-                                           const McConfig& config);
+                                           double control_vol, const McConfig& config);
 
 }  // namespace mcpricer

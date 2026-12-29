@@ -1,4 +1,4 @@
-"""The local-volatility simulator."""
+"""Local volatility from a VolLens surface."""
 
 import math
 
@@ -6,6 +6,29 @@ import pytest
 
 import mcpricer
 from mcpricer import OptionType, PathContract, PathPayoff, price_local_vol
+from mcpricer.surface import Slice
+
+
+def flat_slice(T, vol, rate=0.03, dividend=0.01, **change):
+    terms = dict(T=T, a=vol * vol * T, b=0.0, rho=0.0, m=0.0, sigma=0.1, k_min=-0.5, k_max=0.5)
+    terms |= dict(forward=100 * math.exp((rate - dividend) * T), discount=math.exp(-rate * T))
+    return Slice(**(terms | change))
+
+
+# --- the surface
+
+
+def test_svi_derivatives_match_finite_differences():
+    s = flat_slice(1.0, 0.2, a=0.01, b=0.1, rho=-0.6, m=0.05, sigma=0.15)
+    h = 1e-4
+    for k in (-0.4, 0.0, 0.3):
+        w, dw, ddw = s.variance(k)
+        up, down = s.variance(k + h)[0], s.variance(k - h)[0]
+        assert dw == pytest.approx((up - down) / (2 * h), rel=1e-6)
+        assert ddw == pytest.approx((up - 2 * w + down) / h**2, rel=1e-5)
+
+
+# --- the simulator
 
 
 def test_flat_vol_matches_the_gbm_references():

@@ -13,6 +13,8 @@ dependencies = []
 [project.optional-dependencies]
 # mcpricer.heston() (the semi-analytic Heston reference) integrates with scipy.
 reference = ["scipy>=1.13"]
+# mcpricer.surface and mcpricer.local_vol (pricing off a VolLens surface) use numpy.
+surface = ["numpy>=2"]
 
 [dependency-groups]
 build = ["scikit-build-core>=1.1", "pybind11>=3.0", "cmake>=3.26", "ninja"]

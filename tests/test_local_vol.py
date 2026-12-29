@@ -6,7 +6,7 @@ import pytest
 
 import mcpricer
 from mcpricer import OptionType, PathContract, PathPayoff, price_local_vol
-from mcpricer.surface import Slice
+from mcpricer.surface import Slice, Surface
 
 
 def flat_slice(T, vol, rate=0.03, dividend=0.01, **change):
@@ -26,6 +26,18 @@ def test_svi_derivatives_match_finite_differences():
         up, down = s.variance(k + h)[0], s.variance(k - h)[0]
         assert dw == pytest.approx((up - down) / (2 * h), rel=1e-6)
         assert ddw == pytest.approx((up - 2 * w + down) / h**2, rel=1e-5)
+
+
+def test_surface_passes_through_its_slices():
+    early, late = flat_slice(0.5, 0.2), flat_slice(1.0, 0.25, b=0.05, rho=-0.5)
+    s = Surface(100.0, (early, late))
+    for one in (early, late):
+        assert s.variance(-0.2, one.T)[0] == pytest.approx(one.variance(-0.2)[0])
+        assert s.forward(one.T) == pytest.approx(one.forward)
+    middle = (early.variance(0.1)[0] + late.variance(0.1)[0]) / 2
+    assert s.variance(0.1, 0.75)[0] == pytest.approx(middle)
+    with pytest.raises(ValueError, match="increasing order"):
+        Surface(100.0, (late, early))
 
 
 # --- the simulator

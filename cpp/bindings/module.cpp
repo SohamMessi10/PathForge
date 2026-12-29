@@ -245,7 +245,8 @@ PYBIND11_MODULE(_core, m) {
         py::arg("n_threads") = 0, py::call_guard<py::gil_scoped_release>(),
         "Price contracts on one set of local-volatility paths (log-Euler, forward coordinates).\n\n"
         "vols holds one row of n_k volatilities per time step, on equally spaced log-moneyness\n"
-        "points. The estimates carry time-step bias; std_error measures only statistical error.");
+        "points. The estimates carry time-step bias; std_error measures only statistical error.\n"
+        "mcpricer.local_vol builds these arrays from a VolLens surface.");
 
     m.def("_sobol_points", &mcpricer::sobol_points, py::arg("n"), py::arg("dims"),
           "First n unshifted Sobol points (Gray-code order) in dims dimensions. For tests.");

@@ -1,8 +1,14 @@
-"""Black prices and implied volatility, for pricing under local volatility."""
+"""Price options off a VolLens surface under local volatility (needs numpy)."""
 
 from __future__ import annotations
 
 import math
+from dataclasses import dataclass
+
+import numpy as np
+
+from ._core import OptionType, PathContract, PathPayoff, PricingResult, price_local_vol
+from .surface import Surface
 
 
 def _black(is_call: bool, forward: float, strike: float, sd: float) -> float:
@@ -29,3 +35,76 @@ def implied_vol(is_call: bool, forward: float, strike: float, T: float, price: f
         else:
             high = middle
     return (low + high) / 2 / math.sqrt(T)
+
+
+def _simulate(
+    surface: Surface, times, vols, k, contracts, control_vol, n_paths, seed, n_threads
+) -> list[PricingResult]:
+    return price_local_vol(
+        k_min=float(k[0]),
+        k_max=float(k[-1]),
+        n_k=len(k),
+        times=times.tolist(),
+        forwards=[surface.forward(t) for t in times],
+        discounts=[surface.discount(t) for t in times],
+        vols=np.ravel(vols).tolist(),
+        contracts=contracts,
+        control_vol=control_vol,
+        n_paths=n_paths,
+        seed=seed,
+        n_threads=n_threads,
+    )
+
+
+@dataclass(frozen=True)
+class Repriced:
+    """One vanilla: the surface's vol, the vol of the Monte Carlo price, and its standard error."""
+
+    T: float
+    k: float
+    surface_vol: float
+    model_vol: float
+    std_error: float
+
+    @property
+    def error(self) -> float:
+        return self.model_vol - self.surface_vol
+
+
+def reprice(
+    surface: Surface, *, steps_per_year: int, n_paths: int, seed: int, per_slice: int = 9,
+    n_threads: int = 0,
+) -> list[Repriced]:  # fmt: skip
+    """Reprice out-of-the-money vanillas across each expiry's quoted range. Vols, not percent.
+
+    A correct local volatility returns the surface it came from, so `error` is Monte Carlo noise
+    (see `std_error`) plus time-step bias (which shrinks as steps_per_year grows).
+    """
+    times = surface.time_steps(steps_per_year, at_least=max(1, steps_per_year // 4))
+    grid = surface.local_vol(times)
+    contracts, wanted = [], []
+    for s in surface.slices:
+        step = int(np.argmin(np.abs(times - s.T)))
+        for k in np.linspace(s.k_min, s.k_max, per_slice):
+            contracts.append(
+                PathContract(
+                    payoff=PathPayoff.VANILLA,
+                    option_type=OptionType.CALL if k >= 0 else OptionType.PUT,
+                    strike=s.forward * math.exp(k),
+                    expiry_step=step,
+                )
+            )
+            wanted.append((s, float(k)))
+    atm = float(surface.implied_vol(0.0, surface.last_expiry))
+    results = _simulate(surface, times, grid.vols, grid.k, contracts, atm, n_paths, seed, n_threads)
+    out = []
+    for (s, k), r in zip(wanted, results, strict=True):
+        vol = float(surface.implied_vol(k, s.T))
+        strike = s.forward * math.exp(k)
+        sd = vol * math.sqrt(s.T)
+        d1 = -k / sd + sd / 2
+        vega = s.discount * s.forward * math.exp(-d1 * d1 / 2) / math.sqrt(2 * math.pi)
+        vega *= math.sqrt(s.T)
+        model = implied_vol(k >= 0, s.forward, strike, s.T, r.estimate / s.discount)
+        out.append(Repriced(s.T, k, vol, model, r.std_error / vega))
+    return out

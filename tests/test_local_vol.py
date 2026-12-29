@@ -9,7 +9,7 @@ import pytest
 
 import mcpricer
 from mcpricer import OptionType, PathContract, PathPayoff, price_local_vol
-from mcpricer.local_vol import _black, implied_vol
+from mcpricer.local_vol import _black, implied_vol, reprice
 from mcpricer.surface import ArbitrageError, Slice, Surface
 
 DATA = Path(__file__).parent / "data"
@@ -125,6 +125,28 @@ def test_time_steps_hit_every_expiry(vollens):
 
 
 # --- the simulator
+
+
+def test_flat_surface_is_exact_with_the_control():
+    """Under constant vol the control is the contract itself, so nothing is left to estimate."""
+    s = Surface(100.0, (flat_slice(1.0, 0.2),))
+    rows = reprice(s, steps_per_year=10, n_paths=20_000, seed=3)
+    assert max(abs(r.error) for r in rows) < 1e-9
+
+
+def test_the_vollens_surface_reprices(vollens):
+    """The stated tolerance: 0.2 vol points for every option at 200 steps a year."""
+    rows = reprice(vollens, steps_per_year=200, n_paths=200_000, seed=1)
+    assert len(rows) == 54
+    assert max(abs(r.error) for r in rows) < 0.002
+
+
+def test_finer_steps_reduce_the_error(vollens):
+    def rmse(steps):
+        rows = reprice(vollens, steps_per_year=steps, n_paths=100_000, seed=1)
+        return math.sqrt(sum(r.error**2 for r in rows) / len(rows))
+
+    assert rmse(100) < 0.7 * rmse(25)
 
 
 def test_flat_vol_matches_the_gbm_references():

@@ -1,6 +1,6 @@
-# Monte Carlo Pricing Engine
+# PathForge: Monte Carlo pricing engine
 
-[![CI](https://github.com/SohamMessi10/Monte-Carlo-Pricing-Engine/actions/workflows/ci.yml/badge.svg)](https://github.com/SohamMessi10/Monte-Carlo-Pricing-Engine/actions/workflows/ci.yml)
+[![CI](https://github.com/SohamMessi10/PathForge/actions/workflows/ci.yml/badge.svg)](https://github.com/SohamMessi10/PathForge/actions/workflows/ci.yml)
 
 A C++20 Monte Carlo option-pricing engine with Python bindings (`mcpricer`): multithreaded with
 `std::thread`, bit-identical for any thread count, with variance reduction, path-dependent
@@ -93,8 +93,8 @@ uniforms through Wichura's AS241 inverse CDF instead, so every platform runs the
 Requires a C++20 compiler, CMake ≥ 3.26 and Python ≥ 3.11 (pip ≥ 25.1 for `--group`).
 
 ```bash
-git clone https://github.com/SohamMessi10/Monte-Carlo-Pricing-Engine.git
-cd Monte-Carlo-Pricing-Engine
+git clone https://github.com/SohamMessi10/PathForge.git
+cd PathForge
 python3 -m venv .venv
 source .venv/bin/activate
 python -m pip install --upgrade pip

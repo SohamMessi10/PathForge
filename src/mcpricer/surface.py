@@ -2,18 +2,23 @@
 
 VolLens (https://github.com/SohamMessi10/volatility-surface-lab) fits raw SVI per expiry,
 
-    w(k) = a + b (rho (k - m) + sqrt((k - m)^2 + sigma^2)),   k = log(K / F),   w = iv^2 T.
+    w(k) = a + b (rho (k - m) + sqrt((k - m)^2 + sigma^2)),   k = log(K / F),   w = iv^2 T,
 
-Between expiries w is linear in T at fixed k, as in VolLens; before the first
+and writes the parameters to fit.json. The forwards and discount factors are in the market file the
+fit was made from. Between expiries w is linear in T at fixed k, as in VolLens; before the first
 expiry it is proportional to T. Nothing is extrapolated beyond the last expiry.
 """
 
 from __future__ import annotations
 
+import json
 import math
 from dataclasses import dataclass
+from pathlib import Path
 
 import numpy as np
+
+_SAME_T = 1e-9
 
 
 @dataclass(frozen=True)
@@ -60,6 +65,29 @@ class Surface:
         T = [s.T for s in self.slices]
         if not T or any(b <= a for a, b in zip(T, T[1:], strict=False)):
             raise ValueError("a surface needs at least one slice, in increasing order of expiry")
+
+    @classmethod
+    def load(cls, fit: str | Path, market: str | Path) -> Surface:
+        """Read VolLens' fit.json and the market.json it was fitted to."""
+        fitted = json.loads(Path(fit).read_text())
+        quotes = json.loads(Path(market).read_text())
+        try:
+            terms = {
+                float(r["expiry"]): (float(r["forward"]), float(r["discount_factor"]))
+                for r in quotes["rows"]
+            }
+            slices = []
+            for s in sorted(fitted["slices"], key=lambda s: s["T"]):
+                match = [v for T, v in terms.items() if abs(T - s["T"]) < _SAME_T]
+                if not match:
+                    raise ValueError(f"the market file has no quotes for T = {s['T']:g}")
+                slices.append(
+                    Slice(s["T"], **s["params"], k_min=s["k_min"], k_max=s["k_max"],
+                          forward=match[0][0], discount=match[0][1])
+                )  # fmt: skip
+            return cls(float(quotes["metadata"]["spec"]["spot"]), tuple(slices))
+        except (KeyError, TypeError) as exc:
+            raise ValueError(f"not a VolLens fit and its market file: {exc!r}") from exc
 
     @property
     def last_expiry(self) -> float:

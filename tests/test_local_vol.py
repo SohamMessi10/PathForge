@@ -1,12 +1,22 @@
-"""Local volatility from a VolLens surface."""
+"""Local volatility from a VolLens surface. tests/data is VolLens' noise-free synthetic market."""
 
+import json
 import math
+from pathlib import Path
 
 import pytest
 
 import mcpricer
 from mcpricer import OptionType, PathContract, PathPayoff, price_local_vol
 from mcpricer.surface import Slice, Surface
+
+DATA = Path(__file__).parent / "data"
+FIT, MARKET = DATA / "vollens_fit.json", DATA / "vollens_market.json"
+
+
+@pytest.fixture(scope="module")
+def vollens():
+    return Surface.load(FIT, MARKET)
 
 
 def flat_slice(T, vol, rate=0.03, dividend=0.01, **change):
@@ -38,6 +48,25 @@ def test_surface_passes_through_its_slices():
     assert s.variance(0.1, 0.75)[0] == pytest.approx(middle)
     with pytest.raises(ValueError, match="increasing order"):
         Surface(100.0, (late, early))
+
+
+def test_load_reads_every_slice_with_its_forward(vollens):
+    assert [s.T for s in vollens.slices] == [0.1, 0.25, 0.5, 1.0, 1.5, 2.0]
+    for s in vollens.slices:  # the synthetic market has r = 3%, q = 1%
+        assert s.forward == pytest.approx(100 * math.exp(0.02 * s.T))
+        assert s.discount == pytest.approx(math.exp(-0.03 * s.T))
+    assert vollens.forward(0.7) == pytest.approx(100 * math.exp(0.014))
+    assert vollens.discount(0.05) == pytest.approx(math.exp(-0.0015))
+
+
+def test_load_refuses_a_market_that_does_not_match(tmp_path):
+    fit = json.loads(FIT.read_text())
+    fit["slices"][0]["T"] = 0.11
+    (tmp_path / "fit.json").write_text(json.dumps(fit))
+    with pytest.raises(ValueError, match="no quotes for T = 0.11"):
+        Surface.load(tmp_path / "fit.json", MARKET)
+    with pytest.raises(ValueError, match="not a VolLens fit"):
+        Surface.load(MARKET, MARKET)
 
 
 # --- the simulator

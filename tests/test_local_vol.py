@@ -9,7 +9,7 @@ import pytest
 
 import mcpricer
 from mcpricer import OptionType, PathContract, PathPayoff, price_local_vol
-from mcpricer.local_vol import _black, implied_vol, price_exotic, reprice
+from mcpricer.local_vol import _black, implied_vol, main, price_exotic, reprice
 from mcpricer.surface import ArbitrageError, Slice, Surface
 
 DATA = Path(__file__).parent / "data"
@@ -253,3 +253,12 @@ def test_implied_vol_round_trip():
         price = _black(is_call, 100.0, strike, 0.27 * math.sqrt(0.4))
         assert implied_vol(is_call, 100.0, strike, 0.4, price) == pytest.approx(0.27, abs=1e-10)
     assert math.isnan(implied_vol(True, 100.0, 90.0, 1.0, 9.0))
+
+
+def test_command_line(capsys):
+    assert main([str(FIT), str(MARKET), "--steps-per-year", "20", "--paths", "20000"]) == 0
+    out = capsys.readouterr().out
+    assert "up-and-out call" in out
+    assert "Asian call" in out
+    assert main(["missing.json", str(MARKET)]) == 3
+    assert "error" in capsys.readouterr().err

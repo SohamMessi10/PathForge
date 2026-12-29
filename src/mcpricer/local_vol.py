@@ -1,8 +1,15 @@
-"""Price options off a VolLens surface under local volatility (needs numpy)."""
+"""Price options off a VolLens surface under local volatility (needs numpy).
+
+    python -m mcpricer.local_vol fit.json market.json
+
+reprices the vanillas the surface was fitted to, then prices an up-and-out call and an Asian call.
+"""
 
 from __future__ import annotations
 
+import argparse
 import math
+import sys
 from dataclasses import dataclass
 
 import numpy as np
@@ -136,3 +143,55 @@ def price_exotic(
     )  # fmt: skip
     control = float(surface.implied_vol(0.0, T))
     return _simulate(surface, times, vols, k, [contract], control, n_paths, seed, n_threads)[0]
+
+
+def main(argv: list[str] | None = None) -> int:
+    ap = argparse.ArgumentParser(prog="python -m mcpricer.local_vol", description=__doc__)
+    ap.add_argument("fit", help="VolLens fit.json")
+    ap.add_argument("market", help="the VolLens market.json it was fitted to")
+    ap.add_argument("--steps-per-year", type=int, default=200)
+    ap.add_argument("--paths", type=int, default=1_000_000)
+    ap.add_argument("--seed", type=int, default=1)
+    args = ap.parse_args(argv)
+    try:
+        surface = Surface.load(args.fit, args.market)
+        rows = reprice(
+            surface, steps_per_year=args.steps_per_year, n_paths=args.paths, seed=args.seed
+        )
+        T = min(1.0, surface.last_expiry)
+        strike = surface.forward(T)
+        flat = float(surface.implied_vol(0.0, T))
+        common = dict(
+            option_type=OptionType.CALL, strike=strike, T=T, n_dates=12, n_paths=args.paths,
+            seed=args.seed, steps_per_year=args.steps_per_year,
+        )  # fmt: skip
+        exotics = []
+        for name, more in (
+            ("up-and-out call, barrier 120%",
+             dict(payoff=PathPayoff.UP_AND_OUT, barrier=1.2 * surface.spot)),
+            ("Asian call", dict(payoff=PathPayoff.ARITHMETIC_ASIAN)),
+        ):  # fmt: skip
+            local = price_exotic(surface, **common, **more)
+            constant = price_exotic(surface, **common, **more, flat_vol=flat)
+            exotics.append((name, local, constant))
+    except (OSError, ValueError) as exc:
+        print(f"error: {exc}", file=sys.stderr)
+        return 3
+    print("Vanillas repriced, error in vol points (1 = one percentage point of implied vol)")
+    print("     T   options   RMSE   largest   typical std error")
+    for s in surface.slices:
+        e = np.array([100 * r.error for r in rows if r.T == s.T])
+        se = np.median([100 * r.std_error for r in rows if r.T == s.T])
+        rmse, worst = np.sqrt(np.mean(e**2)), np.max(np.abs(e))
+        print(f"{s.T:6.3f} {e.size:9d} {rmse:6.3f} {worst:9.3f} {se:19.3f}")
+    print(f"\nT = {T:g}, strike = forward {strike:.2f}, 12 dates, flat vol = {100 * flat:.2f}%")
+    for name, local, constant in exotics:
+        print(
+            f"{name}: local vol {local.estimate:.4f} (se {local.std_error:.4f}), "
+            f"flat vol {constant.estimate:.4f} (se {constant.std_error:.4f})"
+        )
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

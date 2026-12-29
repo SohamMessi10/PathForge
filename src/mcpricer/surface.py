@@ -7,6 +7,14 @@ VolLens (https://github.com/SohamMessi10/volatility-surface-lab) fits raw SVI pe
 and writes the parameters to fit.json. The forwards and discount factors are in the market file the
 fit was made from. Between expiries w is linear in T at fixed k, as in VolLens; before the first
 expiry it is proportional to T. Nothing is extrapolated beyond the last expiry.
+
+Dupire's formula in these coordinates (Gatheral, The Volatility Surface, eq. 1.10) is
+
+    local variance(k, T) = (dw/dT) / g(k),
+    g = (1 - k w' / (2 w))^2 - (w'^2 / 4) (1 / w + 1 / 4) + w'' / 2.
+
+The numerator is VolLens' calendar condition and the denominator its butterfly condition, so a
+surface has a local volatility exactly where it has no static arbitrage.
 """
 
 from __future__ import annotations
@@ -128,3 +136,10 @@ class Surface:
 
     def discount(self, T: float) -> float:
         return self._curve(T, "discount", 1.0)
+
+    def local_variance(self, k, T: float):
+        """Dupire's local variance. NaN where the surface has calendar or butterfly arbitrage."""
+        w, dw, ddw, dw_dt = self.variance(k, T)
+        with np.errstate(divide="ignore", invalid="ignore"):
+            g = (1 - k * dw / (2 * w)) ** 2 - dw**2 / 4 * (1 / w + 0.25) + ddw / 2
+            return np.where((w > 0) & (g > 0) & (dw_dt > 0), dw_dt / g, np.nan)

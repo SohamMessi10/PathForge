@@ -4,6 +4,7 @@ import json
 import math
 from pathlib import Path
 
+import numpy as np
 import pytest
 
 import mcpricer
@@ -68,6 +69,28 @@ def test_load_refuses_a_market_that_does_not_match(tmp_path):
         Surface.load(tmp_path / "fit.json", MARKET)
     with pytest.raises(ValueError, match="not a VolLens fit"):
         Surface.load(MARKET, MARKET)
+
+
+def test_flat_and_time_dependent_vol():
+    s = Surface(100.0, (flat_slice(0.5, 0.2), flat_slice(1.0, 0.25)))
+    k = np.linspace(-0.4, 0.4, 5)
+    np.testing.assert_allclose(s.local_variance(k, 0.3), 0.04)
+    np.testing.assert_allclose(s.local_variance(k, 0.7), (0.0625 - 0.02) / 0.5)
+
+
+@pytest.mark.parametrize("T", [0.05, 0.3, 0.8, 1.7])
+@pytest.mark.parametrize("k", [-0.2, 0.0, 0.1])
+def test_local_variance_matches_dupire_on_prices(vollens, k, T):
+    """Dupire on undiscounted calls c(k, T) with F = 1: variance = 2 c_T / (c_kk - c_k)."""
+
+    def c(k, T):
+        return _black(True, 1.0, math.exp(k), float(vollens.implied_vol(k, T)) * math.sqrt(T))
+
+    h, dt = 5e-4, 1e-5
+    c_t = (c(k, T + dt) - c(k, T - dt)) / (2 * dt)
+    c_k = (c(k + h, T) - c(k - h, T)) / (2 * h)
+    c_kk = (c(k + h, T) - 2 * c(k, T) + c(k - h, T)) / h**2
+    assert float(vollens.local_variance(k, T)) == pytest.approx(2 * c_t / (c_kk - c_k), rel=2e-3)
 
 
 # --- the simulator

@@ -191,7 +191,7 @@ class Surface:
         quoted. Beyond the quotes the SVI wings are extrapolation and often have arbitrage. There
         the surface's own local volatility is used up to the last point where it exists and held
         flat after it, and it is kept between half the lowest and twice the highest value in the
-        quoted range, because it can blow up just before an arbitrage.
+        range quoted at either neighbour, because it can blow up just before an arbitrage.
         """
         times = np.asarray(times, dtype=float)
         k = np.linspace(
@@ -204,6 +204,7 @@ class Surface:
             T = 0.5 * (start + stop)
             v = self.local_variance(k, T)
             bad = np.isnan(v)
+            near = [s for s in self._around(T)[:2] if s is not None]
             lo, hi = self.quoted(T)
             quoted = (k >= lo) & (k <= hi)
             if (bad & quoted).any():
@@ -217,7 +218,8 @@ class Surface:
             first = max(stops[stops < inside[0]], default=-1) + 1
             last = min(stops[stops > inside[-1]], default=k.size) - 1
             vol = np.sqrt(v[np.clip(np.arange(k.size), first, last)])
-            limited = np.clip(vol, vol[quoted].min() / 2, 2 * vol[quoted].max())
+            known = (k >= min(s.k_min for s in near)) & (k <= max(s.k_max for s in near))
+            limited = np.clip(vol, vol[known].min() / 2, 2 * vol[known].max())
             held += bool(stops.size or (limited != vol).any())
             rows.append(limited)
         return LocalVolGrid(k, times, np.array(rows), held / len(rows))

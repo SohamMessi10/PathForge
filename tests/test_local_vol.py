@@ -113,6 +113,20 @@ def test_butterfly_arbitrage_is_refused_only_where_quoted():
     assert grid.vols.max() <= 2 * grid.vols[:, quoted].max() + 1e-12
 
 
+def test_wings_quoted_at_one_neighbour_are_not_limited():
+    """A narrowly quoted expiry must not cap the wing that the next expiry was quoted on."""
+    skew = dict(rho=-0.6, m=0.0)
+    narrow = flat_slice(0.5, 0.2, a=0.005, b=0.08, sigma=0.15, k_min=-0.3, k_max=0.3, **skew)
+    wide = flat_slice(1.0, 0.2, a=0.010, b=0.16, sigma=0.15, k_min=-2.0, k_max=0.5, **skew)
+    s = Surface(100.0, (narrow, wide))
+    grid = s.local_vol(np.array([0.7, 0.8]))
+    left = (grid.k >= -2.0) & (grid.k <= 0.0)
+    exact = np.sqrt(s.local_variance(grid.k[left], 0.75))
+    near_the_money = exact[grid.k[left] >= -0.3]
+    assert exact.max() > 2 * near_the_money.max()  # the old limit would have applied
+    np.testing.assert_allclose(grid.vols[1][left], exact)
+
+
 def test_time_steps_hit_every_expiry(vollens):
     t = vollens.time_steps(10, at_least=5)
     for s in vollens.slices:

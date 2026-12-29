@@ -1,0 +1,23 @@
+$ python benchmarks/local_vol_repricing.py
+
+        git_commit: 5f72e39
+               cpu: Intel(R) Xeon(R) Processor @ 2.10GHz
+      logical_cpus: 2
+                os: Linux-6.18.44-fc-v5796-x86_64-with-glibc2.39
+            python: 3.12.3
+          compiler: GNU 13.3.0
+        build_type: Release
+         cxx_flags: -Werror -O3 -DNDEBUG
+
+Vanillas, 1,000,000 paths, 9 strikes per expiry, vol points
+steps/year   RMSE   largest error   largest std error
+        25  0.356           1.121               0.050
+        50  0.186           0.557               0.052
+       100  0.089           0.258               0.054
+       200  0.045           0.130               0.055
+       400  0.017           0.040               0.055
+
+Exotics, T = 1, strike = forward, 12 dates, 200 steps/year
+flat vol = at-the-forward vol 18.96%
+up-and-out call, 120%: local 2.5845 (se 0.0046), flat 1.4501 (se 0.0035), +78.2%
+arithmetic Asian call: local 4.0739 (se 0.0029), flat 4.1434 (se 0.0037), -1.7%

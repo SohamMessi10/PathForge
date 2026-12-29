@@ -12,6 +12,7 @@ find_package(Threads REQUIRED)
 set(MCPRICER_SOURCES
   cpp/src/european.cpp
   cpp/src/heston.cpp
+  cpp/src/local_vol.cpp
   cpp/src/path_dependent.cpp
   cpp/src/qmc.cpp
 )

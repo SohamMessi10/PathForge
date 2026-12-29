@@ -17,6 +17,7 @@ Status labels:
 | 7  | Benchmarks + figures                                   | VERIFIED (local + CI)        |
 | 8  | README, resume bullets, talking points                 | VERIFIED (local + CI)        |
 | 9  | Final audit                                            | VERIFIED (local + CI)        |
+| 10 | Local volatility from a VolLens surface                | VERIFIED (local, Linux)      |
 
 ## Log
 
@@ -278,3 +279,17 @@ Reviewed, no change needed:
   pybind11's conversion; allocation failure surfaces as `MemoryError`.
 - Antithetic and control-variate standard errors use i.i.d. samples (pairs / regression
   residuals with n − 1).
+
+### Milestone 10 — local volatility from a VolLens surface (2026-12-28)
+
+- `mcpricer.surface` loads VolLens' `fit.json` and its market file (for forwards and discount
+  factors) and applies Dupire's formula in total variance. `price_local_vol` simulates log-Euler paths
+  in forward coordinates; `mcpricer.local_vol` reprices vanillas and prices exotics.
+- Dupire checked against finite differences of call prices at 12 points.
+- Found while testing: holding local vol flat outside the quoted range left errors up to 0.8 vol
+  points that finer steps did not remove. Using the surface's own arbitrage-free wings removed them.
+- Repricing on the synthetic market: largest error 0.130 vol points at 200 steps/year, 0.040 at 400.
+- Verified in a Linux container (GCC 13.3, Python 3.12): 378 tests; ThreadSanitizer clean, 1 and 8
+  threads identical; the new tests also pass under ASan + UBSan. Not run on macOS yet.
+- Next: run on a real SPY fit; Heston exotics on the same contracts; the hedging study (write its
+  hypothesis and pass/fail test first).

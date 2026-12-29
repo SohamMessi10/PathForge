@@ -1,6 +1,6 @@
-# Monte Carlo Pricing Engine
+# PathForge: Monte Carlo pricing engine
 
-[![CI](https://github.com/SohamMessi10/Monte-Carlo-Pricing-Engine/actions/workflows/ci.yml/badge.svg)](https://github.com/SohamMessi10/Monte-Carlo-Pricing-Engine/actions/workflows/ci.yml)
+[![CI](https://github.com/SohamMessi10/PathForge/actions/workflows/ci.yml/badge.svg)](https://github.com/SohamMessi10/PathForge/actions/workflows/ci.yml)
 
 A C++20 Monte Carlo option-pricing engine with Python bindings (`mcpricer`): multithreaded with
 `std::thread`, bit-identical for any thread count, with variance reduction, path-dependent
@@ -21,7 +21,11 @@ Measured on an Apple M3 (4 performance + 4 efficiency cores), AppleClang 17, `-O
   64-step Asian.
 - **Heston:** full-truncation Euler bias measured against a semi-analytic price from 1 to 1024
   steps, including a Feller-violating case that needs ~1000 steps to get within 2 SE.
-- **Testing:** 340 tests with fixed seeds and tolerances in standard errors; CI on Ubuntu and
+- **Local volatility:** turns a [VolLens](https://github.com/SohamMessi10/volatility-surface-lab)
+  surface into local volatility and reprices its vanillas within 0.13 vol points at 200 steps a
+  year (synthetic market, measured on a Linux container). The same surface prices a one-year
+  up-and-out call 78% above flat volatility.
+- **Testing:** 378 tests with fixed seeds and tolerances in standard errors; CI on Ubuntu and
   macOS plus an AddressSanitizer + UndefinedBehaviorSanitizer job.
 
 ## The maths in one page
@@ -62,12 +66,21 @@ W(T) first, then midpoints, so the best-distributed coordinates fix the path's l
 characteristic function (Albrecher et al. 2007), which avoids the branch-cut jumps of the
 original formula, and Gil-Pelaez inversion with `scipy.integrate.quad`.
 
+**Local volatility.** With x = log(S/F) and total implied variance w(k, T), Dupire's formula is
+
+  σ²(k, T) = (∂w/∂T) / g(k),  g = (1 − k w′/2w)² − (w′²/4)(1/w + 1/4) + w″/2.
+
+The numerator is positive when there is no calendar arbitrage and g when there is no butterfly
+arbitrage. A surface with arbitrage inside its quotes is refused. Outside the quotes the fitted
+wings are used while they are arbitrage-free, within limits, and held flat after that. Paths are
+simulated for x, so rates and dividends enter only through the forwards.
+
 ## Architecture
 
 ```mermaid
 flowchart TD
     PY["Python: mcpricer<br/>price_european, price_asian, price_up_and_out,<br/>price_qmc, price_heston"] --> B["pybind11 module mcpricer._core<br/>validates input → ValueError<br/>releases the GIL"]
-    B --> P["Pricers (C++20)<br/>european · path_dependent · qmc · heston"]
+    B --> P["Pricers (C++20)<br/>european · path_dependent · qmc · heston · local_vol"]
     P --> R["run_chunks / collect_chunks<br/>std::thread pool; threads take chunk<br/>indices from an atomic counter"]
     R --> C["simulate one chunk (16,384 paths)<br/>RNG seeded from (seed, chunk) only"]
     C --> G1["xoshiro256** seeded by SplitMix64<br/>+ own inverse normal CDF (AS241)"]
@@ -93,8 +106,8 @@ uniforms through Wichura's AS241 inverse CDF instead, so every platform runs the
 Requires a C++20 compiler, CMake ≥ 3.26 and Python ≥ 3.11 (pip ≥ 25.1 for `--group`).
 
 ```bash
-git clone https://github.com/SohamMessi10/Monte-Carlo-Pricing-Engine.git
-cd Monte-Carlo-Pricing-Engine
+git clone https://github.com/SohamMessi10/PathForge.git
+cd PathForge
 python3 -m venv .venv
 source .venv/bin/activate
 python -m pip install --upgrade pip
@@ -265,6 +278,42 @@ but it has not been profiled.
   everything it runs is instrumented) that runs every multithreaded pricer and checks 1 and 8
   threads give identical bits.
 
+### Local volatility from a VolLens surface
+
+1,000,000 paths, 9 strikes at each of 6 expiries, on VolLens' noise-free synthetic market. The error
+is the implied vol of the Monte Carlo price minus the surface's vol, in vol points.
+
+| steps per year | RMSE | largest error | largest std error |
+|---------------:|-----:|--------------:|------------------:|
+|             25 | 0.356 |        1.121 |             0.050 |
+|             50 | 0.186 |        0.557 |             0.052 |
+|            100 | 0.089 |        0.258 |             0.054 |
+|            200 | 0.045 |        0.130 |             0.055 |
+|            400 | 0.017 |        0.040 |             0.055 |
+
+The error roughly halves when the steps double, as expected for time-step bias of an Euler scheme.
+The standard errors use a constant-vol path as control variate. The tests hold every option within
+0.2 vol points at 200 steps a year.
+
+One-year options struck at the forward, observed on 12 dates, 200 steps a year:
+
+| product | local vol | flat vol (18.96%) | change |
+|---------|----------:|------------------:|-------:|
+| Up-and-out call, barrier 120% of spot | 2.5845 ± 0.0046 | 1.4501 ± 0.0035 | +78.2% |
+| Arithmetic Asian call | 4.0739 ± 0.0029 | 4.1434 ± 0.0037 | −1.7% |
+
+± is one standard error. The Asian barely moves, but the barrier option depends on how volatility
+falls as the price rises, which one flat number cannot show. These numbers were measured on a
+Linux container, not the M3 used above:
+[`local_vol_repricing.txt`](benchmarks/results/local_vol_repricing.txt).
+
+To price from your own VolLens fit, install the `surface` extra and pass the fit and its market:
+
+```bash
+python -m pip install --no-build-isolation -e ".[surface]"
+python -m mcpricer.local_vol fit.json market.json
+```
+
 ## Limitations
 
 - Single-threaded, the European pricer is slower than vectorized NumPy (0.59×); not profiled.
@@ -277,7 +326,9 @@ but it has not been profiled.
 - Each pricing call starts its own threads; for runs of a few milliseconds that start-up is a
   noticeable share of the time (no persistent thread pool).
 - QMC accepts any `n_points`, but Sobol's balance properties hold for powers of 2; use those.
-- No dividends; barrier monitoring is discrete only, with no continuity correction.
+- Local volatility has been checked on synthetic surfaces only, not yet on real quotes. It treats
+  every option as European, and SPY options are American.
+- Dividends are supported only through the forwards of a VolLens surface; barrier monitoring is discrete only, with no continuity correction.
 - Antithetic variates are implemented for European options only.
 - Benchmarks come from one machine; QMC slopes use 20 seeds per point.
 

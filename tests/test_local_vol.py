@@ -8,6 +8,7 @@ import pytest
 
 import mcpricer
 from mcpricer import OptionType, PathContract, PathPayoff, price_local_vol
+from mcpricer.local_vol import _black, implied_vol
 from mcpricer.surface import Slice, Surface
 
 DATA = Path(__file__).parent / "data"
@@ -148,3 +149,10 @@ def test_the_control_changes_the_noise_not_the_price():
 def test_bad_input(change, message):
     with pytest.raises(ValueError, match=message):
         simple(**change)
+
+
+def test_implied_vol_round_trip():
+    for is_call, strike in ((True, 130.0), (False, 60.0)):
+        price = _black(is_call, 100.0, strike, 0.27 * math.sqrt(0.4))
+        assert implied_vol(is_call, 100.0, strike, 0.4, price) == pytest.approx(0.27, abs=1e-10)
+    assert math.isnan(implied_vol(True, 100.0, 90.0, 1.0, 9.0))

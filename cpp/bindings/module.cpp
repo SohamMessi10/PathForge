@@ -4,10 +4,13 @@
 
 #include <cstdint>
 #include <stdexcept>
+#include <utility>
+#include <vector>
 
 #include "mcpricer/build_info.hpp"
 #include "mcpricer/european.hpp"
 #include "mcpricer/heston.hpp"
+#include "mcpricer/local_vol.hpp"
 #include "mcpricer/normal.hpp"
 #include "mcpricer/path_dependent.hpp"
 #include "mcpricer/qmc.hpp"
@@ -204,6 +207,37 @@ PYBIND11_MODULE(_core, m) {
         "Price a European call or put under Heston by full-truncation Euler Monte Carlo.\n\n"
         "The estimate carries discretization bias that shrinks as n_steps grows; std_error\n"
         "measures only the statistical error.");
+
+    py::class_<mcpricer::PathContract>(m, "PathContract")
+        .def(py::init([](mcpricer::OptionType option_type, double strike, int expiry_step) {
+                 return mcpricer::PathContract{option_type, strike, expiry_step};
+             }),
+             py::kw_only(), py::arg("option_type"), py::arg("strike"), py::arg("expiry_step"));
+
+    m.def(
+        "price_local_vol",
+        [](double k_min, double k_max, int n_k, std::vector<double> times,
+           std::vector<double> forwards, std::vector<double> discounts, std::vector<double> vols,
+           const std::vector<mcpricer::PathContract>& contracts, std::int64_t n_paths,
+           std::uint64_t seed, int n_threads) {
+            const mcpricer::LocalVolModel model{k_min,
+                                                k_max,
+                                                n_k,
+                                                std::move(times),
+                                                std::move(forwards),
+                                                std::move(discounts),
+                                                std::move(vols)};
+            return mcpricer::price_local_vol(
+                model, contracts,
+                {.n_paths = n_paths, .seed = seed, .n_threads = n_threads});
+        },
+        py::kw_only(), py::arg("k_min"), py::arg("k_max"), py::arg("n_k"), py::arg("times"),
+        py::arg("forwards"), py::arg("discounts"), py::arg("vols"), py::arg("contracts"),
+        py::arg("n_paths"), py::arg("seed"),
+        py::arg("n_threads") = 0, py::call_guard<py::gil_scoped_release>(),
+        "Price contracts on one set of local-volatility paths (log-Euler, forward coordinates).\n\n"
+        "vols holds one row of n_k volatilities per time step, on equally spaced log-moneyness\n"
+        "points. The estimates carry time-step bias; std_error measures only statistical error.");
 
     m.def("_sobol_points", &mcpricer::sobol_points, py::arg("n"), py::arg("dims"),
           "First n unshifted Sobol points (Gray-code order) in dims dimensions. For tests.");

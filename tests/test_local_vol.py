@@ -1,0 +1,62 @@
+"""The local-volatility simulator."""
+
+import math
+
+import pytest
+
+import mcpricer
+from mcpricer import OptionType, PathContract, price_local_vol
+
+
+def test_flat_vol_matches_the_gbm_references():
+    n, vol, rate = 12, 0.2, 0.05
+    times = [(i + 1) / n for i in range(n)]
+    terms = dict(option_type=OptionType.CALL, strike=100.0)
+    (vanilla,) = price_local_vol(
+        k_min=-1.0,
+        k_max=1.0,
+        n_k=2,
+        times=times,
+        forwards=[100 * math.exp(rate * t) for t in times],
+        discounts=[math.exp(-rate * t) for t in times],
+        vols=[vol] * (2 * n),
+        contracts=[PathContract(expiry_step=n - 1, **terms)],
+        n_paths=200_000,
+        seed=11,
+    )
+    gbm = dict(spot=100.0, rate=rate, vol=vol, maturity=1.0)
+    exact = mcpricer.black_scholes(**terms, **gbm)
+    assert abs(vanilla.estimate - exact) < 4 * vanilla.std_error
+
+
+def simple(**change):
+    args = dict(k_min=-1.0, k_max=1.0, n_k=3, times=[0.5, 1.0], forwards=[100.0, 101.0])
+    args |= dict(discounts=[0.99, 0.98], vols=[0.3, 0.2, 0.25] * 2, n_paths=50_000, seed=9)
+    args["contracts"] = [
+        PathContract(option_type=kind, strike=100.0, expiry_step=1)
+        for kind in (OptionType.CALL, OptionType.PUT)
+    ]
+    return price_local_vol(**(args | change))
+
+
+def test_bit_identical_for_any_thread_count():
+    one = simple(n_threads=1)
+    for n in (2, 3, 8):
+        many = simple(n_threads=n)
+        assert [(r.estimate, r.std_error) for r in many] == [(r.estimate, r.std_error) for r in one]
+
+
+@pytest.mark.parametrize(
+    ("change", "message"),
+    [
+        (dict(times=[1.0, 0.5]), "increasing"),
+        (dict(vols=[0.2] * 5), "one row"),
+        (dict(vols=[0.2] * 5 + [math.nan]), "vols must be positive"),
+        (dict(forwards=[100.0, -1.0]), "forwards"),
+        (dict(k_min=1.0), "k_min"),
+        (dict(contracts=[]), "at least one contract"),
+    ],
+)
+def test_bad_input(change, message):
+    with pytest.raises(ValueError, match=message):
+        simple(**change)

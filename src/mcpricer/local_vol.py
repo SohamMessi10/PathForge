@@ -108,3 +108,31 @@ def reprice(
         model = implied_vol(k >= 0, s.forward, strike, s.T, r.estimate / s.discount)
         out.append(Repriced(s.T, k, vol, model, r.std_error / vega))
     return out
+
+
+def price_exotic(
+    surface: Surface, *, payoff: PathPayoff, option_type: OptionType, strike: float, T: float,
+    n_dates: int, n_paths: int, seed: int, barrier: float = 0.0, flat_vol: float | None = None,
+    steps_per_year: int = 200, n_threads: int = 0,
+) -> PricingResult:  # fmt: skip
+    """Price an Asian or up-and-out option observed on n_dates equally spaced dates to T.
+
+    flat_vol replaces the local volatility with one constant, for comparison on the same paths.
+    """
+    if n_dates < 1:
+        raise ValueError("n_dates must be at least 1")
+    if payoff is PathPayoff.UP_AND_OUT and not barrier > surface.spot:
+        raise ValueError("barrier must be above spot (otherwise already knocked out)")
+    every = max(1, math.ceil(T * steps_per_year / n_dates))
+    times = T * np.arange(1, n_dates * every + 1) / (n_dates * every)
+    if flat_vol is None:
+        grid = surface.local_vol(times)
+        k, vols = grid.k, grid.vols
+    else:
+        k, vols = np.array([-1.0, 1.0]), np.full((times.size, 2), flat_vol)
+    contract = PathContract(
+        payoff=payoff, option_type=option_type, strike=strike, barrier=barrier,
+        expiry_step=times.size - 1, monitor_every=every,
+    )  # fmt: skip
+    control = float(surface.implied_vol(0.0, T))
+    return _simulate(surface, times, vols, k, [contract], control, n_paths, seed, n_threads)[0]

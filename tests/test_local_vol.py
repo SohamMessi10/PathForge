@@ -9,7 +9,7 @@ import pytest
 
 import mcpricer
 from mcpricer import OptionType, PathContract, PathPayoff, price_local_vol
-from mcpricer.local_vol import _black, implied_vol, reprice
+from mcpricer.local_vol import _black, implied_vol, price_exotic, reprice
 from mcpricer.surface import ArbitrageError, Slice, Surface
 
 DATA = Path(__file__).parent / "data"
@@ -132,6 +132,27 @@ def test_flat_surface_is_exact_with_the_control():
     s = Surface(100.0, (flat_slice(1.0, 0.2),))
     rows = reprice(s, steps_per_year=10, n_paths=20_000, seed=3)
     assert max(abs(r.error) for r in rows) < 1e-9
+
+
+def test_flat_vol_exotics_match_the_gbm_pricers():
+    s = Surface(100.0, (flat_slice(1.0, 0.2, rate=0.05, dividend=0.0),))
+    terms = dict(option_type=OptionType.CALL, strike=100.0, n_paths=200_000)
+    gbm = dict(spot=100.0, rate=0.05, vol=0.2, maturity=1.0, n_steps=12)
+    pairs = [
+        (
+            price_exotic(s, payoff=PathPayoff.ARITHMETIC_ASIAN, T=1.0, n_dates=12, seed=5, **terms),
+            mcpricer.price_asian(**terms, **gbm, seed=6, control_variate=True),
+        ),
+        (
+            price_exotic(
+                s, payoff=PathPayoff.UP_AND_OUT, barrier=130.0, T=1.0, n_dates=12, seed=5, **terms
+            ),
+            mcpricer.price_up_and_out(**terms, **gbm, seed=6, barrier=130.0),
+        ),
+    ]
+    for ours, reference in pairs:
+        se = math.hypot(ours.std_error, reference.std_error)
+        assert abs(ours.estimate - reference.estimate) < 4 * se
 
 
 def test_the_vollens_surface_reprices(vollens):

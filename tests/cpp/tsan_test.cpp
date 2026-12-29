@@ -5,6 +5,7 @@
 
 #include "mcpricer/european.hpp"
 #include "mcpricer/heston.hpp"
+#include "mcpricer/local_vol.hpp"
 #include "mcpricer/path_dependent.hpp"
 #include "mcpricer/qmc.hpp"
 #include "mcpricer/result.hpp"
@@ -78,6 +79,25 @@ int main() {
                                   .rho = -0.7,
                                   .n_steps = 16};
         check("heston", price_heston(heston, config(1)), price_heston(heston, config(8)));
+    }
+
+    {
+        const LocalVolModel model{.k_min = -1.0,
+                                  .k_max = 1.0,
+                                  .n_k = 3,
+                                  .times = {0.25, 0.5, 0.75, 1.0},
+                                  .forwards = {100.5, 101.0, 101.5, 102.0},
+                                  .discounts = {0.99, 0.98, 0.97, 0.96},
+                                  .vols = std::vector<double>(12, 0.2)};
+        const std::vector<PathContract> contracts{
+            {PathPayoff::Vanilla, OptionType::Put, 90.0, 0.0, 1, 1},
+            {PathPayoff::ArithmeticAsian, OptionType::Call, 100.0, 0.0, 3, 2},
+            {PathPayoff::UpAndOut, OptionType::Call, 100.0, 130.0, 3, 1}};
+        const auto one = price_local_vol(model, contracts, 0.2, config(1));
+        const auto many = price_local_vol(model, contracts, 0.2, config(8));
+        for (std::size_t i = 0; i < contracts.size(); ++i) {
+            check("local vol", one[i], many[i]);
+        }
     }
 
     std::printf("%s\n", failures == 0 ? "all identical" : "MISMATCH");

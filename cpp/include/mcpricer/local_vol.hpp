@@ -24,14 +24,15 @@ struct LocalVolModel {
     std::vector<double> vols;       // times.size() rows of n_k
 };
 
-enum class PathPayoff { Vanilla, ArithmeticAsian };
+enum class PathPayoff { Vanilla, ArithmeticAsian, UpAndOut };
 
 struct PathContract {
     PathPayoff payoff;
     OptionType type;
     double strike;
+    double barrier;    // UpAndOut only: pays 0 if S >= barrier at a monitoring date
     int expiry_step;   // pays at times[expiry_step]
-    int monitor_every; // Asian: dates are every this many steps, ending at expiry
+    int monitor_every; // Asian and barrier: dates are every this many steps, ending at expiry
 };
 
 // Prices every contract on the same paths. The results are bit-identical for any n_threads.

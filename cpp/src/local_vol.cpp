@@ -49,6 +49,8 @@ void validate(const LocalVolModel& m, const std::vector<PathContract>& contracts
                 "expiry_step must be a valid step");
         require(c.monitor_every >= 1 && (c.expiry_step + 1) % c.monitor_every == 0,
                 "monitoring dates must end at expiry");
+        require(c.payoff != PathPayoff::UpAndOut || positive_finite(c.barrier),
+                "barrier must be positive and finite");
     }
 }
 
@@ -114,8 +116,10 @@ struct Simulation {
         const std::size_t n = contracts.size();
         ContractStats stats{std::vector<RunningStats>(n)};
         std::vector<double> sums(n);
+        std::vector<char> alive(n);
         for (std::uint64_t path = 0; path < count; ++path) {
             std::fill(sums.begin(), sums.end(), 0.0);
+            std::fill(alive.begin(), alive.end(), char{1});
             double x = 0.0;
             for (int step = 0; step <= last_step; ++step) {
                 const auto i = static_cast<std::size_t>(step);
@@ -123,7 +127,7 @@ struct Simulation {
                 const double sd = vol(i, x) * sqrt_dt[i];
                 x += sd * (z - 0.5 * sd);
                 if (path_dependent || expires[i] != 0) {
-                    observe(step, model.forwards[i] * std::exp(x), sums, stats);
+                    observe(step, model.forwards[i] * std::exp(x), sums, alive, stats);
                 }
             }
         }
@@ -131,7 +135,7 @@ struct Simulation {
     }
 
     void observe(int step, double s, std::vector<double>& sums,
-                 ContractStats& stats) const noexcept {
+                 std::vector<char>& alive, ContractStats& stats) const noexcept {
         for (std::size_t c = 0; c < contracts.size(); ++c) {
             const PathContract& one = contracts[c];
             if (step > one.expiry_step) {
@@ -139,6 +143,7 @@ struct Simulation {
             }
             if (one.payoff != PathPayoff::Vanilla && (step + 1) % one.monitor_every == 0) {
                 sums[c] += s;
+                alive[c] = static_cast<char>(alive[c] != 0 && s < one.barrier);
             }
             if (step < one.expiry_step) {
                 continue;
@@ -147,7 +152,7 @@ struct Simulation {
             if (one.payoff == PathPayoff::ArithmeticAsian) {
                 const double dates = (step + 1) / one.monitor_every;
                 payoff = intrinsic(one.type, one.strike, sums[c] / dates);
-            } else {
+            } else if (one.payoff == PathPayoff::Vanilla || alive[c] != 0) {
                 payoff = intrinsic(one.type, one.strike, s);
             }
             stats.each[c].add(payoff);

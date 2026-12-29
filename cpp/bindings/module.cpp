@@ -210,16 +210,17 @@ PYBIND11_MODULE(_core, m) {
 
     py::enum_<mcpricer::PathPayoff>(m, "PathPayoff")
         .value("VANILLA", mcpricer::PathPayoff::Vanilla)
-        .value("ARITHMETIC_ASIAN", mcpricer::PathPayoff::ArithmeticAsian);
+        .value("ARITHMETIC_ASIAN", mcpricer::PathPayoff::ArithmeticAsian)
+        .value("UP_AND_OUT", mcpricer::PathPayoff::UpAndOut);
 
     py::class_<mcpricer::PathContract>(m, "PathContract")
         .def(py::init([](mcpricer::PathPayoff payoff, mcpricer::OptionType option_type,
-                         double strike, int expiry_step, int monitor_every) {
-                 return mcpricer::PathContract{payoff, option_type, strike, expiry_step,
-                                               monitor_every};
+                         double strike, int expiry_step, double barrier, int monitor_every) {
+                 return mcpricer::PathContract{payoff,  option_type, strike,
+                                               barrier, expiry_step, monitor_every};
              }),
              py::kw_only(), py::arg("payoff"), py::arg("option_type"), py::arg("strike"),
-             py::arg("expiry_step"), py::arg("monitor_every") = 1);
+             py::arg("expiry_step"), py::arg("barrier") = 0.0, py::arg("monitor_every") = 1);
 
     m.def(
         "price_local_vol",

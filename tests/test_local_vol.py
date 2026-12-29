@@ -23,26 +23,32 @@ def test_flat_vol_matches_the_gbm_references():
         contracts=[
             PathContract(payoff=PathPayoff.VANILLA, expiry_step=n - 1, **terms),
             PathContract(payoff=PathPayoff.ARITHMETIC_ASIAN, expiry_step=n - 1, **terms),
+            PathContract(payoff=PathPayoff.UP_AND_OUT, expiry_step=n - 1, barrier=130.0, **terms),
         ],
         n_paths=200_000,
         seed=11,
     )
     gbm = dict(spot=100.0, rate=rate, vol=vol, maturity=1.0)
     mc = dict(n_steps=n, n_paths=200_000, seed=12)
-    vanilla, asian = results
+    vanilla, asian, barrier = results
     exact = mcpricer.black_scholes(**terms, **gbm)
     assert abs(vanilla.estimate - exact) < 4 * vanilla.std_error
-    reference = mcpricer.price_asian(**terms, **gbm, **mc)
-    se = math.hypot(asian.std_error, reference.std_error)
-    assert abs(asian.estimate - reference.estimate) < 4 * se
+    for ours, reference in (
+        (asian, mcpricer.price_asian(**terms, **gbm, **mc)),
+        (barrier, mcpricer.price_up_and_out(**terms, **gbm, **mc, barrier=130.0)),
+    ):
+        se = math.hypot(ours.std_error, reference.std_error)
+        assert abs(ours.estimate - reference.estimate) < 4 * se
 
 
 def simple(**change):
     args = dict(k_min=-1.0, k_max=1.0, n_k=3, times=[0.5, 1.0], forwards=[100.0, 101.0])
     args |= dict(discounts=[0.99, 0.98], vols=[0.3, 0.2, 0.25] * 2, n_paths=50_000, seed=9)
-    kinds = [PathPayoff.VANILLA, PathPayoff.ARITHMETIC_ASIAN]
+    kinds = [PathPayoff.VANILLA, PathPayoff.ARITHMETIC_ASIAN, PathPayoff.UP_AND_OUT]
     args["contracts"] = [
-        PathContract(payoff=p, option_type=OptionType.CALL, strike=100.0, expiry_step=1)
+        PathContract(
+            payoff=p, option_type=OptionType.CALL, strike=100.0, expiry_step=1, barrier=140.0
+        )
         for p in kinds
     ]
     return price_local_vol(**(args | change))

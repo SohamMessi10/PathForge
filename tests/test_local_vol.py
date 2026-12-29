@@ -5,14 +5,14 @@ import math
 import pytest
 
 import mcpricer
-from mcpricer import OptionType, PathContract, price_local_vol
+from mcpricer import OptionType, PathContract, PathPayoff, price_local_vol
 
 
 def test_flat_vol_matches_the_gbm_references():
     n, vol, rate = 12, 0.2, 0.05
     times = [(i + 1) / n for i in range(n)]
     terms = dict(option_type=OptionType.CALL, strike=100.0)
-    (vanilla,) = price_local_vol(
+    results = price_local_vol(
         k_min=-1.0,
         k_max=1.0,
         n_k=2,
@@ -20,21 +20,30 @@ def test_flat_vol_matches_the_gbm_references():
         forwards=[100 * math.exp(rate * t) for t in times],
         discounts=[math.exp(-rate * t) for t in times],
         vols=[vol] * (2 * n),
-        contracts=[PathContract(expiry_step=n - 1, **terms)],
+        contracts=[
+            PathContract(payoff=PathPayoff.VANILLA, expiry_step=n - 1, **terms),
+            PathContract(payoff=PathPayoff.ARITHMETIC_ASIAN, expiry_step=n - 1, **terms),
+        ],
         n_paths=200_000,
         seed=11,
     )
     gbm = dict(spot=100.0, rate=rate, vol=vol, maturity=1.0)
+    mc = dict(n_steps=n, n_paths=200_000, seed=12)
+    vanilla, asian = results
     exact = mcpricer.black_scholes(**terms, **gbm)
     assert abs(vanilla.estimate - exact) < 4 * vanilla.std_error
+    reference = mcpricer.price_asian(**terms, **gbm, **mc)
+    se = math.hypot(asian.std_error, reference.std_error)
+    assert abs(asian.estimate - reference.estimate) < 4 * se
 
 
 def simple(**change):
     args = dict(k_min=-1.0, k_max=1.0, n_k=3, times=[0.5, 1.0], forwards=[100.0, 101.0])
     args |= dict(discounts=[0.99, 0.98], vols=[0.3, 0.2, 0.25] * 2, n_paths=50_000, seed=9)
+    kinds = [PathPayoff.VANILLA, PathPayoff.ARITHMETIC_ASIAN]
     args["contracts"] = [
-        PathContract(option_type=kind, strike=100.0, expiry_step=1)
-        for kind in (OptionType.CALL, OptionType.PUT)
+        PathContract(payoff=p, option_type=OptionType.CALL, strike=100.0, expiry_step=1)
+        for p in kinds
     ]
     return price_local_vol(**(args | change))
 

@@ -208,11 +208,18 @@ PYBIND11_MODULE(_core, m) {
         "The estimate carries discretization bias that shrinks as n_steps grows; std_error\n"
         "measures only the statistical error.");
 
+    py::enum_<mcpricer::PathPayoff>(m, "PathPayoff")
+        .value("VANILLA", mcpricer::PathPayoff::Vanilla)
+        .value("ARITHMETIC_ASIAN", mcpricer::PathPayoff::ArithmeticAsian);
+
     py::class_<mcpricer::PathContract>(m, "PathContract")
-        .def(py::init([](mcpricer::OptionType option_type, double strike, int expiry_step) {
-                 return mcpricer::PathContract{option_type, strike, expiry_step};
+        .def(py::init([](mcpricer::PathPayoff payoff, mcpricer::OptionType option_type,
+                         double strike, int expiry_step, int monitor_every) {
+                 return mcpricer::PathContract{payoff, option_type, strike, expiry_step,
+                                               monitor_every};
              }),
-             py::kw_only(), py::arg("option_type"), py::arg("strike"), py::arg("expiry_step"));
+             py::kw_only(), py::arg("payoff"), py::arg("option_type"), py::arg("strike"),
+             py::arg("expiry_step"), py::arg("monitor_every") = 1);
 
     m.def(
         "price_local_vol",

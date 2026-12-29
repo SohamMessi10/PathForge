@@ -47,6 +47,8 @@ void validate(const LocalVolModel& m, const std::vector<PathContract>& contracts
         require(positive_finite(c.strike), "strike must be positive and finite");
         require(c.expiry_step >= 0 && static_cast<std::size_t>(c.expiry_step) < n,
                 "expiry_step must be a valid step");
+        require(c.monitor_every >= 1 && (c.expiry_step + 1) % c.monitor_every == 0,
+                "monitoring dates must end at expiry");
     }
 }
 
@@ -76,6 +78,7 @@ struct Simulation {
     std::vector<double> sqrt_dt;
     double per_k;  // grid cells per unit of k
     int last_step = 0;
+    bool path_dependent = false;
 
     Simulation(const LocalVolModel& m, const std::vector<PathContract>& c)
         : model(m), contracts(c), per_k((m.n_k - 1) / (m.k_max - m.k_min)) {
@@ -87,6 +90,7 @@ struct Simulation {
         }
         for (const PathContract& one : c) {
             last_step = std::max(last_step, one.expiry_step);
+            path_dependent = path_dependent || one.payoff != PathPayoff::Vanilla;
         }
     }
 
@@ -104,31 +108,49 @@ struct Simulation {
         return row[cell] + weight * (row[cell + 1] - row[cell]);
     }
 
-    // The vector below is the only allocation. Running out of memory here ends the program.
+    // The vectors below are the only allocations. Running out of memory here ends the program.
     ContractStats chunk(std::uint64_t seed, std::uint64_t index, std::uint64_t count) const noexcept {
         auto rng = chunk_generator(seed, index);
-        ContractStats stats{std::vector<RunningStats>(contracts.size())};
+        const std::size_t n = contracts.size();
+        ContractStats stats{std::vector<RunningStats>(n)};
+        std::vector<double> sums(n);
         for (std::uint64_t path = 0; path < count; ++path) {
+            std::fill(sums.begin(), sums.end(), 0.0);
             double x = 0.0;
             for (int step = 0; step <= last_step; ++step) {
                 const auto i = static_cast<std::size_t>(step);
                 const double z = inv_norm_cdf(rng.uniform_open());
                 const double sd = vol(i, x) * sqrt_dt[i];
                 x += sd * (z - 0.5 * sd);
-                if (expires[i] != 0) {
-                    observe(step, model.forwards[i] * std::exp(x), stats);
+                if (path_dependent || expires[i] != 0) {
+                    observe(step, model.forwards[i] * std::exp(x), sums, stats);
                 }
             }
         }
         return stats;
     }
 
-    void observe(int step, double s, ContractStats& stats) const noexcept {
+    void observe(int step, double s, std::vector<double>& sums,
+                 ContractStats& stats) const noexcept {
         for (std::size_t c = 0; c < contracts.size(); ++c) {
             const PathContract& one = contracts[c];
-            if (step == one.expiry_step) {
-                stats.each[c].add(intrinsic(one.type, one.strike, s));
+            if (step > one.expiry_step) {
+                continue;
             }
+            if (one.payoff != PathPayoff::Vanilla && (step + 1) % one.monitor_every == 0) {
+                sums[c] += s;
+            }
+            if (step < one.expiry_step) {
+                continue;
+            }
+            double payoff = 0.0;
+            if (one.payoff == PathPayoff::ArithmeticAsian) {
+                const double dates = (step + 1) / one.monitor_every;
+                payoff = intrinsic(one.type, one.strike, sums[c] / dates);
+            } else {
+                payoff = intrinsic(one.type, one.strike, s);
+            }
+            stats.each[c].add(payoff);
         }
     }
 

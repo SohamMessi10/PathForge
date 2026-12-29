@@ -108,6 +108,9 @@ def test_butterfly_arbitrage_is_refused_only_where_quoted():
     narrow = Surface(100.0, (flat_slice(1.0, 0.2, **vogt, k_min=-0.5, k_max=0.5),))
     grid = narrow.local_vol(narrow.time_steps(20))
     assert np.isfinite(grid.vols).all()
+    assert grid.wings_limited > 0
+    quoted = np.abs(grid.k) <= 0.5
+    assert grid.vols.max() <= 2 * grid.vols[:, quoted].max() + 1e-12
 
 
 def test_time_steps_hit_every_expiry(vollens):

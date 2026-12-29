@@ -27,6 +27,7 @@ from pathlib import Path
 import numpy as np
 
 _SAME_T = 1e-9
+_WING = 1.0  # how far in k the grid extends past the widest quotes
 
 
 class ArbitrageError(ValueError):
@@ -68,11 +69,13 @@ class Slice:
 
 @dataclass(frozen=True)
 class LocalVolGrid:
-    """Inputs of `price_local_vol`."""
+    """Inputs of `price_local_vol`. `wings_limited` is the share of time steps where the surface's
+    own wings could not be used everywhere (see `Surface.local_vol`)."""
 
     k: np.ndarray
     times: np.ndarray
     vols: np.ndarray  # one row per time step
+    wings_limited: float
 
 
 @dataclass(frozen=True)
@@ -185,21 +188,36 @@ class Surface:
         """Local volatility at the middle of every time step.
 
         Raises ArbitrageError if it does not exist somewhere both neighbouring expiries were
-        quoted. It is held flat outside that range.
+        quoted. Beyond the quotes the SVI wings are extrapolation and often have arbitrage. There
+        the surface's own local volatility is used up to the last point where it exists and held
+        flat after it, and it is kept between half the lowest and twice the highest value in the
+        quoted range, because it can blow up just before an arbitrage.
         """
         times = np.asarray(times, dtype=float)
-        k = np.linspace(min(s.k_min for s in self.slices), max(s.k_max for s in self.slices), n_k)
-        rows = []
+        k = np.linspace(
+            min(s.k_min for s in self.slices) - _WING,
+            max(s.k_max for s in self.slices) + _WING,
+            n_k,
+        )
+        rows, held = [], 0
         for start, stop in zip(np.concatenate([[0.0], times[:-1]]), times, strict=True):
             T = 0.5 * (start + stop)
             v = self.local_variance(k, T)
+            bad = np.isnan(v)
             lo, hi = self.quoted(T)
-            inside = np.flatnonzero((k >= lo) & (k <= hi))
-            bad = inside[np.isnan(v[inside])]
-            if bad.size:
+            quoted = (k >= lo) & (k <= hi)
+            if (bad & quoted).any():
+                where = k[bad & quoted][0]
                 raise ArbitrageError(
-                    f"no local volatility at T = {T:.4g}, k = {k[bad[0]]:.3g}: the surface "
+                    f"no local volatility at T = {T:.4g}, k = {where:.3g}: the surface "
                     "has static arbitrage inside the quoted range (run `vsl check`)"
                 )
-            rows.append(np.sqrt(v[np.clip(np.arange(k.size), inside[0], inside[-1])]))
-        return LocalVolGrid(k, times, np.array(rows))
+            inside = np.flatnonzero(quoted)
+            stops = np.flatnonzero(bad)
+            first = max(stops[stops < inside[0]], default=-1) + 1
+            last = min(stops[stops > inside[-1]], default=k.size) - 1
+            vol = np.sqrt(v[np.clip(np.arange(k.size), first, last)])
+            limited = np.clip(vol, vol[quoted].min() / 2, 2 * vol[quoted].max())
+            held += bool(stops.size or (limited != vol).any())
+            rows.append(limited)
+        return LocalVolGrid(k, times, np.array(rows), held / len(rows))

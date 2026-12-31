@@ -169,6 +169,30 @@ PYBIND11_MODULE(_core, m) {
         "Gamma's standard error grows with n_steps; the others' do not.");
 
     m.def(
+        "greeks_up_and_out",
+        [](mcpricer::OptionType option_type, double spot, double strike, double barrier,
+           double rate, double vol, double maturity, int n_steps, std::int64_t n_paths,
+           std::uint64_t seed, int n_threads) {
+            return mcpricer::greeks_up_and_out({.terms = {.type = option_type,
+                                                          .spot = spot,
+                                                          .strike = strike,
+                                                          .rate = rate,
+                                                          .vol = vol,
+                                                          .maturity = maturity},
+                                                .barrier = barrier,
+                                                .n_steps = n_steps},
+                                               {.n_paths = n_paths,
+                                                .seed = seed,
+                                                .n_threads = n_threads});
+        },
+        py::kw_only(), py::arg("option_type"), py::arg("spot"), py::arg("strike"),
+        py::arg("barrier"), py::arg("rate"), py::arg("vol"), py::arg("maturity"),
+        py::arg("n_steps"), py::arg("n_paths"), py::arg("seed"), py::arg("n_threads") = 0,
+        py::call_guard<py::gil_scoped_release>(),
+        "Price, delta, gamma, vega and rho of an up-and-out option, monitored at n_steps dates.\n\n"
+        "Uses the likelihood-ratio method; the standard errors grow with n_steps.");
+
+    m.def(
         "price_asian",
         [](mcpricer::OptionType option_type, double spot, double strike, double rate,
            double vol, double maturity, int n_steps, std::int64_t n_paths, std::uint64_t seed,

@@ -36,4 +36,8 @@ GreeksResult greeks_digital(const EuropeanOption& option, const McConfig& config
 // because its score uses only the first time step.
 GreeksResult greeks_asian(const AsianOption& option, const McConfig& config);
 
+// Greeks of an up-and-out option by the likelihood ratio of the whole path, because a knock-out
+// is a jump. The standard errors grow with n_steps.
+GreeksResult greeks_up_and_out(const UpAndOutOption& option, const McConfig& config);
+
 }  // namespace mcpricer

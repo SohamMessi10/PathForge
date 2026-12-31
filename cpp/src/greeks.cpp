@@ -213,4 +213,56 @@ GreeksResult greeks_asian(const AsianOption& option, const McConfig& config) {
     });
 }
 
+GreeksResult greeks_up_and_out(const UpAndOutOption& option, const McConfig& config) {
+    const EuropeanOption& terms = option.terms;
+    validate_terms(terms);
+    validate_steps(option.n_steps);
+    require(positive_finite(option.barrier), "barrier must be positive and finite");
+    require(option.barrier > terms.spot, "barrier must be above spot (otherwise already knocked out)");
+    validate_config(config);
+
+    const int n_steps = option.n_steps;
+    const double spot = terms.spot;
+    const double strike = terms.strike;
+    const double vol = terms.vol;
+    const double maturity = terms.maturity;
+    const double dt = maturity / static_cast<double>(n_steps);
+    const double root_dt = std::sqrt(dt);
+    const double log_spot = std::log(spot);
+    const double log_barrier = std::log(option.barrier);
+    const double drift = (terms.rate - 0.5 * vol * vol) * dt;
+    const double sign = terms.type == OptionType::Call ? 1.0 : -1.0;
+    const double inv_first = 1.0 / (spot * vol * root_dt);
+
+    return run(config, std::exp(-terms.rate * maturity), [=](auto& rng) noexcept -> Sample {
+        double log_s = log_spot;
+        double first_z = 0.0;
+        double sum_z = 0.0;
+        double sum_z2 = 0.0;
+        bool alive = true;
+        // As in price_up_and_out, a knocked-out path still draws all of its normals.
+        for (int k = 0; k < n_steps; ++k) {
+            const double z = inv_norm_cdf(rng.uniform_open());
+            if (k == 0) {
+                first_z = z;
+            }
+            sum_z += z;
+            sum_z2 += z * z;
+            log_s += drift + vol * root_dt * z;
+            alive = alive && log_s < log_barrier;
+        }
+        const double payoff = alive ? sign * (std::exp(log_s) - strike) : 0.0;
+        if (!(payoff > 0.0)) {
+            return {};
+        }
+        // The path's density is a product over steps. S_0 is only in the first factor; the vol
+        // and the rate are in all of them, so their scores are sums.
+        const double delta = first_z * inv_first;
+        const double gamma = (first_z * first_z - 1.0) * inv_first * inv_first - delta / spot;
+        const double vega = (sum_z2 - static_cast<double>(n_steps)) / vol - root_dt * sum_z;
+        const double rho = root_dt * sum_z / vol - maturity;
+        return {payoff, payoff * delta, payoff * gamma, payoff * vega, payoff * rho};
+    });
+}
+
 }  // namespace mcpricer

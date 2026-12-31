@@ -164,6 +164,54 @@ def test_the_price_beside_the_asian_greeks_is_price_asian_s():
     assert mcpricer.greeks_asian(**terms).price.value == pytest.approx(price, rel=1e-12)
 
 
+@pytest.mark.parametrize("seed", [1, 2])
+@pytest.mark.parametrize("params", CASES)
+def test_one_date_up_and_out_greeks_match_a_portfolio_with_exact_ones(params, seed):
+    # Watched only at expiry, an up-and-out call is a call struck at K, less a call struck at the
+    # barrier, less (barrier - K) digitals struck at the barrier. Greeks add up the same way.
+    barrier = 1.4 * max(params["spot"], params["strike"])
+    at_strike = mcpricer.black_scholes_greeks(option_type=CALL, **params)
+    beyond = {**params, "strike": barrier, "option_type": CALL}
+    at_barrier = mcpricer.black_scholes_greeks(**beyond)
+    jump = mcpricer.digital_greeks(**beyond)
+    gap = barrier - params["strike"]
+    exact = mcpricer.Greeks(
+        *(k - b - gap * d for k, b, d in zip(at_strike, at_barrier, jump, strict=True))
+    )
+    result = mcpricer.greeks_up_and_out(
+        **params, option_type=CALL, barrier=barrier, n_steps=1, n_paths=N_PATHS, seed=seed
+    )
+    assert_within_4_se(result, exact)
+
+
+@pytest.mark.parametrize("option_type", [CALL, PUT])
+def test_many_date_up_and_out_with_an_unreachable_barrier_is_european(option_type):
+    # Exercises the sums over steps in vega and rho against exact values.
+    terms = {**BASE, "option_type": option_type}
+    result = mcpricer.greeks_up_and_out(**terms, barrier=1e9, n_steps=M, n_paths=N_PATHS, seed=3)
+    assert_within_4_se(result, mcpricer.black_scholes_greeks(**terms))
+
+
+@pytest.mark.parametrize(
+    ("greek", "name", "h"), [("delta", "spot", 0.5), ("vega", "vol", 0.005), ("rho", "rate", 0.005)]
+)
+def test_many_date_up_and_out_greeks_match_the_slope_of_the_price(greek, name, h):
+    terms = {**BASE, "option_type": CALL, "barrier": 130.0, "n_steps": M, "n_paths": 2_000_000}
+    up = mcpricer.price_up_and_out(**{**terms, name: terms[name] + h}, seed=1)
+    down = mcpricer.price_up_and_out(**{**terms, name: terms[name] - h}, seed=2)
+    result = getattr(mcpricer.greeks_up_and_out(**terms, seed=3), greek)
+    slope_se = math.hypot(up.std_error, down.std_error) / (2.0 * h)
+    difference = result.value - (up.estimate - down.estimate) / (2.0 * h)
+    assert abs(difference) < 4.0 * math.hypot(result.std_error, slope_se)
+
+
+def test_the_price_beside_the_up_and_out_greeks_is_price_up_and_out_s():
+    terms = {**BASE, "option_type": CALL, "barrier": 130.0, "n_steps": M}
+    terms |= {"n_paths": 50_000, "seed": 9}
+    price = mcpricer.price_up_and_out(**terms).estimate
+    assert mcpricer.greeks_up_and_out(**terms).price.value == pytest.approx(price, rel=1e-12)
+
+
 def test_the_price_beside_the_greeks_is_price_european_s():
     terms = {**BASE, "option_type": CALL, "n_paths": 50_000, "seed": 9}
     price = mcpricer.price_european(**terms)
@@ -186,6 +234,7 @@ MC_GREEKS = [
     pytest.param(mcpricer.greeks_european, id="european"),
     pytest.param(mcpricer.greeks_digital, id="digital"),
     pytest.param(partial(mcpricer.greeks_asian, n_steps=M), id="asian"),
+    pytest.param(partial(mcpricer.greeks_up_and_out, barrier=130.0, n_steps=M), id="up-and-out"),
 ]
 
 
@@ -209,6 +258,16 @@ def test_greeks_reject_bad_input(greeks, change, message):
 
 
 @pytest.mark.parametrize("n_steps", [0, 100_001])
-def test_path_greeks_reject_bad_step_counts(n_steps):
+@pytest.mark.parametrize(
+    "greeks", [mcpricer.greeks_asian, partial(mcpricer.greeks_up_and_out, barrier=130.0)]
+)
+def test_path_greeks_reject_bad_step_counts(greeks, n_steps):
     with pytest.raises(ValueError, match="n_steps"):
-        mcpricer.greeks_asian(**BASE, option_type=CALL, n_steps=n_steps, n_paths=100, seed=1)
+        greeks(**BASE, option_type=CALL, n_steps=n_steps, n_paths=100, seed=1)
+
+
+@pytest.mark.parametrize("barrier", [100.0, 90.0, math.inf, math.nan])
+def test_up_and_out_greeks_reject_bad_barriers(barrier):
+    terms = {**BASE, "option_type": CALL, "n_steps": M, "n_paths": 100, "seed": 1}
+    with pytest.raises(ValueError, match="barrier"):
+        mcpricer.greeks_up_and_out(**terms, barrier=barrier)

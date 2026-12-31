@@ -4,12 +4,18 @@ from importlib.metadata import version
 
 from ._core import (
     Average,
+    Estimate,
+    GreeksResult,
     OptionType,
     PathContract,
     PathPayoff,
     Payoff,
     PricingResult,
     build_info,
+    greeks_asian,
+    greeks_digital,
+    greeks_european,
+    greeks_up_and_out,
     price_asian,
     price_european,
     price_heston,
@@ -17,11 +23,23 @@ from ._core import (
     price_qmc,
     price_up_and_out,
 )
-from .reference import black_scholes, geometric_asian, heston
+from .reference import (
+    Greeks,
+    black_scholes,
+    black_scholes_greeks,
+    digital,
+    digital_greeks,
+    geometric_asian,
+    geometric_asian_greeks,
+    heston,
+)
 
 __version__ = version("mcpricer")
 __all__ = [
     "Average",
+    "Estimate",
+    "Greeks",
+    "GreeksResult",
     "OptionType",
     "PathContract",
     "PathPayoff",
@@ -29,8 +47,16 @@ __all__ = [
     "PricingResult",
     "__version__",
     "black_scholes",
+    "black_scholes_greeks",
     "build_info",
+    "digital",
+    "digital_greeks",
     "geometric_asian",
+    "geometric_asian_greeks",
+    "greeks_asian",
+    "greeks_digital",
+    "greeks_european",
+    "greeks_up_and_out",
     "heston",
     "price_asian",
     "price_european",

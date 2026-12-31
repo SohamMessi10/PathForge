@@ -9,6 +9,7 @@
 
 #include "mcpricer/build_info.hpp"
 #include "mcpricer/european.hpp"
+#include "mcpricer/greeks.hpp"
 #include "mcpricer/heston.hpp"
 #include "mcpricer/local_vol.hpp"
 #include "mcpricer/normal.hpp"
@@ -78,9 +79,118 @@ PYBIND11_MODULE(_core, m) {
         "control_variate uses S_T, with known mean S_0 exp(rT), as a control. n_paths always\n"
         "counts simulated terminal prices, so methods compare at equal path counts.");
 
+    py::class_<mcpricer::Estimate>(m, "Estimate")
+        .def_readonly("value", &mcpricer::Estimate::value)
+        .def_readonly("std_error", &mcpricer::Estimate::std_error)
+        .def("__repr__", [](const mcpricer::Estimate& e) {
+            return py::str("Estimate(value={!r}, std_error={!r})").format(e.value, e.std_error);
+        });
+
+    py::class_<mcpricer::GreeksResult>(m, "GreeksResult")
+        .def_readonly("price", &mcpricer::GreeksResult::price)
+        .def_readonly("delta", &mcpricer::GreeksResult::delta)
+        .def_readonly("gamma", &mcpricer::GreeksResult::gamma)
+        .def_readonly("vega", &mcpricer::GreeksResult::vega)
+        .def_readonly("rho", &mcpricer::GreeksResult::rho)
+        .def_readonly("n_paths", &mcpricer::GreeksResult::n_paths)
+        .def_readonly("elapsed_seconds", &mcpricer::GreeksResult::elapsed_seconds)
+        .def("__repr__", [](const mcpricer::GreeksResult& g) {
+            return py::str("GreeksResult(price={!r}, delta={!r}, gamma={!r}, vega={!r}, rho={!r})")
+                .format(g.price, g.delta, g.gamma, g.vega, g.rho);
+        });
+
+    m.def(
+        "greeks_european",
+        [](mcpricer::OptionType option_type, double spot, double strike, double rate, double vol,
+           double maturity, std::int64_t n_paths, std::uint64_t seed, int n_threads) {
+            return mcpricer::greeks_european({.type = option_type,
+                                              .spot = spot,
+                                              .strike = strike,
+                                              .rate = rate,
+                                              .vol = vol,
+                                              .maturity = maturity},
+                                             {.n_paths = n_paths,
+                                              .seed = seed,
+                                              .n_threads = n_threads});
+        },
+        py::kw_only(), py::arg("option_type"), py::arg("spot"), py::arg("strike"),
+        py::arg("rate"), py::arg("vol"), py::arg("maturity"), py::arg("n_paths"),
+        py::arg("seed"), py::arg("n_threads") = 0, py::call_guard<py::gil_scoped_release>(),
+        "Price, delta, gamma, vega and rho of a European call or put, from one set of paths.\n\n"
+        "Each has its own standard error. vega is per 1.0 of vol and rho per 1.0 of rate.");
+
+    m.def(
+        "greeks_digital",
+        [](mcpricer::OptionType option_type, double spot, double strike, double rate, double vol,
+           double maturity, std::int64_t n_paths, std::uint64_t seed, int n_threads) {
+            return mcpricer::greeks_digital({.type = option_type,
+                                              .spot = spot,
+                                              .strike = strike,
+                                              .rate = rate,
+                                              .vol = vol,
+                                              .maturity = maturity},
+                                             {.n_paths = n_paths,
+                                              .seed = seed,
+                                              .n_threads = n_threads});
+        },
+        py::kw_only(), py::arg("option_type"), py::arg("spot"), py::arg("strike"),
+        py::arg("rate"), py::arg("vol"), py::arg("maturity"), py::arg("n_paths"),
+        py::arg("seed"), py::arg("n_threads") = 0, py::call_guard<py::gil_scoped_release>(),
+        "Price and Greeks of an option paying 1 if S_T > strike (call) or S_T < strike (put).\n\n"
+        "Uses the likelihood-ratio method, because the payoff jumps at the strike.");
+
     py::enum_<mcpricer::Average>(m, "Average")
         .value("ARITHMETIC", mcpricer::Average::Arithmetic)
         .value("GEOMETRIC", mcpricer::Average::Geometric);
+
+    m.def(
+        "greeks_asian",
+        [](mcpricer::OptionType option_type, double spot, double strike, double rate, double vol,
+           double maturity, int n_steps, std::int64_t n_paths, std::uint64_t seed,
+           mcpricer::Average average, int n_threads) {
+            return mcpricer::greeks_asian({.terms = {.type = option_type,
+                                                     .spot = spot,
+                                                     .strike = strike,
+                                                     .rate = rate,
+                                                     .vol = vol,
+                                                     .maturity = maturity},
+                                           .n_steps = n_steps,
+                                           .average = average},
+                                          {.n_paths = n_paths,
+                                           .seed = seed,
+                                           .n_threads = n_threads});
+        },
+        py::kw_only(), py::arg("option_type"), py::arg("spot"), py::arg("strike"),
+        py::arg("rate"), py::arg("vol"), py::arg("maturity"), py::arg("n_steps"),
+        py::arg("n_paths"), py::arg("seed"),
+        py::arg_v("average", mcpricer::Average::Arithmetic, "Average.ARITHMETIC"),
+        py::arg("n_threads") = 0, py::call_guard<py::gil_scoped_release>(),
+        "Price, delta, gamma, vega and rho of an Asian option, from one set of paths.\n\n"
+        "Gamma's standard error grows with n_steps; the others' do not.");
+
+    m.def(
+        "greeks_up_and_out",
+        [](mcpricer::OptionType option_type, double spot, double strike, double barrier,
+           double rate, double vol, double maturity, int n_steps, std::int64_t n_paths,
+           std::uint64_t seed, int n_threads) {
+            return mcpricer::greeks_up_and_out({.terms = {.type = option_type,
+                                                          .spot = spot,
+                                                          .strike = strike,
+                                                          .rate = rate,
+                                                          .vol = vol,
+                                                          .maturity = maturity},
+                                                .barrier = barrier,
+                                                .n_steps = n_steps},
+                                               {.n_paths = n_paths,
+                                                .seed = seed,
+                                                .n_threads = n_threads});
+        },
+        py::kw_only(), py::arg("option_type"), py::arg("spot"), py::arg("strike"),
+        py::arg("barrier"), py::arg("rate"), py::arg("vol"), py::arg("maturity"),
+        py::arg("n_steps"), py::arg("n_paths"), py::arg("seed"), py::arg("n_threads") = 0,
+        py::call_guard<py::gil_scoped_release>(),
+        "Price, delta, gamma, vega and rho of an up-and-out option, monitored at n_steps dates.\n\n"
+        "Uses the likelihood-ratio method; the standard errors grow with n_steps.");
 
     m.def(
         "price_asian",

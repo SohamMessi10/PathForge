@@ -18,6 +18,7 @@ Status labels:
 | 8  | README, resume bullets, talking points                 | VERIFIED (local + CI)        |
 | 9  | Final audit                                            | VERIFIED (local + CI)        |
 | 10 | Local volatility from a VolLens surface                | VERIFIED (local, Linux)      |
+| 11 | Greeks: pathwise and likelihood ratio                  | VERIFIED (local, Linux)      |
 
 ## Log
 
@@ -302,3 +303,19 @@ Reviewed, no change needed:
   far puts of the 0.97-year one.
 - Fix: the limit now comes from the range quoted at either neighbour. 379 tests. The error on real
   quotes has not been remeasured yet; use `vsl calibrate --joint` for the fit.
+
+### Milestone 11 — Greeks (2026-12-31)
+
+- `greeks_european` and `greeks_asian` differentiate the payoff along each path; `greeks_digital` and
+  `greeks_up_and_out` use the likelihood ratio, because their payoffs jump. Gamma of a call or an Asian
+  is the pathwise derivative of the likelihood-ratio delta.
+- Exact references added for vanilla, digital and geometric Asian Greeks, each checked against the
+  numerical slope of its own price. Monte Carlo is checked against them in standard errors. The
+  arithmetic Asian and the many-date barrier have no closed form: they are checked against bumped prices,
+  and the barrier also against a one-date portfolio and a European limit.
+- Measured (`benchmarks/results/greeks_methods.txt`): bumping matches the direct method for a call's
+  delta and vega, and loses wherever a jump is involved.
+- Known weakness: up-and-out standard errors grow with the number of dates.
+- Verified in a Linux container (GCC 13.3, Python 3.13): 541 tests; the Greek tests pass under
+  ASan + UBSan; ThreadSanitizer clean with 1 and 8 threads identical.
+- Next: less noisy barrier Greeks, or Andersen's QE scheme for Heston.

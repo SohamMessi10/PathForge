@@ -25,7 +25,10 @@ Measured on an Apple M3 (4 performance + 4 efficiency cores), AppleClang 17, `-O
   surface into local volatility and reprices its vanillas within 0.13 vol points at 200 steps a
   year (synthetic market, measured on a Linux container). The same surface prices a one-year
   up-and-out call 78% above flat volatility.
-- **Testing:** 378 tests with fixed seeds and tolerances in standard errors; CI on Ubuntu and
+- **Greeks:** delta, gamma, vega and rho with standard errors, from the same paths as the price.
+  For a digital option's gamma the error is 7.5× smaller than the best bump-and-reprice tried and
+  2,900× smaller than the worst, at 100,000 paths (measured on a Linux container).
+- **Testing:** 541 tests with fixed seeds and tolerances in standard errors; CI on Ubuntu and
   macOS plus an AddressSanitizer + UndefinedBehaviorSanitizer job.
 
 ## The maths in one page
@@ -75,12 +78,24 @@ arbitrage. A surface with arbitrage inside its quotes is refused. Outside the qu
 wings are used while they are arbitrage-free, within limits, and held flat after that. Paths are
 simulated for x, so rates and dividends enter only through the forwards.
 
+**Greeks.** Two ways to differentiate V = e^{−rT} E[f(S)] without re-pricing at bumped inputs:
+
+- *Pathwise:* hold the random numbers fixed and differentiate the payoff, for example
+  dV/dS_0 = e^{−rT} E[1{S_T > K} S_T / S_0]. It needs a payoff without jumps, so it serves calls,
+  puts and Asians.
+- *Likelihood ratio:* hold the path fixed and differentiate its density, which only multiplies the
+  payoff by a score, for example Z / (S_0 σ√T) for delta. Jumps don't matter, so it serves digitals
+  and barriers. The price is more noise, and it grows as the time step shrinks.
+
+Gamma of a call mixes the two, because its delta jumps at the strike: it takes the pathwise
+derivative of the likelihood-ratio delta.
+
 ## Architecture
 
 ```mermaid
 flowchart TD
-    PY["Python: mcpricer<br/>price_european, price_asian, price_up_and_out,<br/>price_qmc, price_heston"] --> B["pybind11 module mcpricer._core<br/>validates input → ValueError<br/>releases the GIL"]
-    B --> P["Pricers (C++20)<br/>european · path_dependent · qmc · heston · local_vol"]
+    PY["Python: mcpricer<br/>price_european, price_asian, price_up_and_out,<br/>price_qmc, price_heston, price_local_vol, greeks_*"] --> B["pybind11 module mcpricer._core<br/>validates input → ValueError<br/>releases the GIL"]
+    B --> P["Pricers (C++20)<br/>european · path_dependent · qmc · heston · local_vol · greeks"]
     P --> R["run_chunks / collect_chunks<br/>std::thread pool; threads take chunk<br/>indices from an atomic counter"]
     R --> C["simulate one chunk (16,384 paths)<br/>RNG seeded from (seed, chunk) only"]
     C --> G1["xoshiro256** seeded by SplitMix64<br/>+ own inverse normal CDF (AS241)"]
@@ -168,7 +183,15 @@ heston = mcpricer.price_heston(
     n_paths=500_000,
     seed=1,
 )
+greeks = mcpricer.greeks_up_and_out(
+    option_type=OptionType.CALL, **terms, barrier=130.0, n_steps=12, n_paths=500_000, seed=1
+)
+delta, delta_error = greeks.delta.value, greeks.delta.std_error
 ```
+
+`greeks_european`, `greeks_digital`, `greeks_asian` and `greeks_up_and_out` each return `price`,
+`delta`, `gamma`, `vega` and `rho`. Vega is per 1.0 of volatility and rho per 1.0 of rate, so divide
+by 100 for the change per percentage point.
 
 Every pricer takes `n_threads` (0 = one per hardware thread) and returns the estimate, its
 standard error, the number of paths and the elapsed time. Invalid input raises `ValueError`.
@@ -243,6 +266,35 @@ Feller holds: κ = 2, θ = 0.04, ξ = 0.3, ρ = −0.7. Feller violated: κ = 0.
 2.1–2.4× per doubling of steps and needs ~1000 steps to get within 2 SE.
 
 ![Heston bias](benchmarks/figures/heston_bias.png)
+
+### Greeks: direct estimators against bumping
+
+RMSE against the exact Greek over 200 seeds, 100,000 paths per price. A bump re-prices at x ± h on
+the same random numbers; the columns give h as a share of x.
+
+| option | Greek | exact | direct | bump 5% | bump 1% | bump 0.1% |
+|--------|-------|------:|-------:|--------:|--------:|----------:|
+| call | delta | 0.636831 | 1.90e-03 | 2.87e-03 | 1.90e-03 | 1.90e-03 |
+| call | gamma | 0.018762 | 8.83e-05 | 1.43e-04 | 3.47e-04 | 1.09e-03 |
+| call | vega | 37.524035 | 2.34e-01 | 2.35e-01 | 2.34e-01 | 2.34e-01 |
+| digital call | delta | 0.018762 | 8.83e-05 | 1.87e-04 | 2.91e-04 | 9.96e-04 |
+| digital call | gamma | −0.000328 | 6.75e-06 | 5.09e-05 | 5.46e-04 | 1.96e-02 |
+| digital call | vega | −0.656671 | 1.35e-02 | 1.85e-02 | 3.94e-02 | 1.22e-01 |
+
+For a call's delta and vega, bumping is just as accurate; the direct method only saves the extra
+runs and the choice of h. Where a jump is involved (a call's gamma, everything on a digital),
+bumping has no good h: a large one is biased and a small one is noisy.
+
+The likelihood ratio has its own cost. Standard error as a share of the value, 100,000 paths:
+
+| dates | Asian delta | Asian gamma | up-and-out delta | up-and-out vega |
+|------:|------------:|------------:|-----------------:|----------------:|
+| 1 | 0.29% | 0.47% | 0.64% | 0.45% |
+| 16 | 0.28% | 1.41% | 6.15% | 2.72% |
+| 256 | 0.28% | 5.19% | 27.16% | 10.36% |
+
+Measured on a Linux container, not the M3:
+[`greeks_methods.txt`](benchmarks/results/greeks_methods.txt).
 
 ### C++ against vectorized NumPy
 
@@ -323,6 +375,8 @@ python -m mcpricer.local_vol fit.json market.json
 - Results are bit-identical across thread counts on one machine. All platforms run the same
   algorithms, but `exp`/`log` come from each platform's math library, so bitwise equality
   across operating systems is not guaranteed or tested.
+- Up-and-out Greeks get noisy with many monitoring dates (27% standard error on delta at 256 dates
+  and 100,000 paths). Greeks don't support antithetic or control variates, and cover GBM only.
 - Each pricing call starts its own threads; for runs of a few milliseconds that start-up is a
   noticeable share of the time (no persistent thread pool).
 - QMC accepts any `n_points`, but Sobol's balance properties hold for powers of 2; use those.
@@ -334,8 +388,7 @@ python -m mcpricer.local_vol fit.json market.json
 
 ## Future work
 
-- **Greeks** by the pathwise method (delta, vega for Lipschitz payoffs) and the likelihood-ratio
-  method (digitals, barriers).
+- **Less noisy barrier Greeks** for many dates, and Greeks under Heston and local volatility.
 - **Andersen's QE scheme** for Heston, to cut the discretization bias at coarse grids.
 - **GPU** path generation (CUDA or Metal); the chunked, counter-based seeding maps directly to
   thread blocks.
@@ -346,7 +399,7 @@ python -m mcpricer.local_vol fit.json market.json
 
 ```
 cpp/include/mcpricer/   headers: RNG, Sobol, Brownian bridge, stats, thread pool, pricers
-cpp/src/                pricers: european, path_dependent, qmc, heston
+cpp/src/                pricers: european, path_dependent, qmc, heston, local_vol, greeks
 cpp/bindings/           pybind11 module
 src/mcpricer/           Python package and closed-form references
 tests/                  pytest suite; tests/cpp/ holds the ThreadSanitizer program

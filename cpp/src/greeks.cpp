@@ -2,6 +2,8 @@
 //
 // Pathwise: hold Z fixed and differentiate the discounted payoff itself. Valid when the payoff
 // is continuous in the input, which a call or put is, since it has a kink but no jump.
+// Likelihood ratio: hold S_T fixed and differentiate its density. The payoff is only multiplied
+// by a score, so it may jump, as a digital's does.
 // References: Glasserman, Monte Carlo Methods in Financial Engineering, sections 7.2 and 7.3.
 #include "mcpricer/greeks.hpp"
 
@@ -77,6 +79,31 @@ GreeksResult run(const McConfig& config, double discount, const SamplePath& samp
             estimate(kRho),   n_paths,          elapsed.count()};
 }
 
+// The derivatives of log density(S_T), written in terms of the Z that produced S_T. Each one
+// multiplies the payoff to give that Greek (rho also needs the discount factor's -T).
+struct Scores {
+    double spot;
+    double inv_spot_diffusion;  // 1 / (S_0 vol sqrt(T))
+    double root_t;
+    double inv_vol;
+    double maturity;
+
+    explicit Scores(const EuropeanOption& o)
+        : spot(o.spot),
+          inv_spot_diffusion(1.0 / (o.spot * o.vol * std::sqrt(o.maturity))),
+          root_t(std::sqrt(o.maturity)),
+          inv_vol(1.0 / o.vol),
+          maturity(o.maturity) {}
+
+    Sample weigh(double payoff, double z) const noexcept {
+        const double delta = z * inv_spot_diffusion;
+        const double gamma = (z * z - 1.0) * inv_spot_diffusion * inv_spot_diffusion - delta / spot;
+        const double vega = (z * z - 1.0) * inv_vol - z * root_t;
+        const double rho = z * root_t * inv_vol - maturity;
+        return {payoff, payoff * delta, payoff * gamma, payoff * vega, payoff * rho};
+    }
+};
+
 }  // namespace
 
 GreeksResult greeks_european(const EuropeanOption& option, const McConfig& config) {
@@ -105,6 +132,26 @@ GreeksResult greeks_european(const EuropeanOption& option, const McConfig& confi
         return {payoff, sign * s_t / spot, sign * strike * z / (spot * spot * diffusion),
                 sign * s_t * (root_t * z - option.vol * maturity), sign * strike * maturity};
     });
+}
+
+GreeksResult greeks_digital(const EuropeanOption& option, const McConfig& config) {
+    validate_terms(option);
+    validate_config(config);
+
+    const double root_t = std::sqrt(option.maturity);
+    const double drift = (option.rate - 0.5 * option.vol * option.vol) * option.maturity;
+    // S_T > strike exactly when Z is above this.
+    const double z_strike =
+        (std::log(option.strike / option.spot) - drift) / (option.vol * root_t);
+    const bool is_call = option.type == OptionType::Call;
+    const Scores scores(option);
+
+    return run(config, std::exp(-option.rate * option.maturity),
+               [=](auto& rng) noexcept -> Sample {
+                   const double z = inv_norm_cdf(rng.uniform_open());
+                   const bool pays = is_call ? z > z_strike : z < z_strike;
+                   return pays ? scores.weigh(1.0, z) : Sample{};
+               });
 }
 
 }  // namespace mcpricer

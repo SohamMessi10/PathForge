@@ -119,6 +119,26 @@ PYBIND11_MODULE(_core, m) {
         "Price, delta, gamma, vega and rho of a European call or put, from one set of paths.\n\n"
         "Each has its own standard error. vega is per 1.0 of vol and rho per 1.0 of rate.");
 
+    m.def(
+        "greeks_digital",
+        [](mcpricer::OptionType option_type, double spot, double strike, double rate, double vol,
+           double maturity, std::int64_t n_paths, std::uint64_t seed, int n_threads) {
+            return mcpricer::greeks_digital({.type = option_type,
+                                              .spot = spot,
+                                              .strike = strike,
+                                              .rate = rate,
+                                              .vol = vol,
+                                              .maturity = maturity},
+                                             {.n_paths = n_paths,
+                                              .seed = seed,
+                                              .n_threads = n_threads});
+        },
+        py::kw_only(), py::arg("option_type"), py::arg("spot"), py::arg("strike"),
+        py::arg("rate"), py::arg("vol"), py::arg("maturity"), py::arg("n_paths"),
+        py::arg("seed"), py::arg("n_threads") = 0, py::call_guard<py::gil_scoped_release>(),
+        "Price and Greeks of an option paying 1 if S_T > strike (call) or S_T < strike (put).\n\n"
+        "Uses the likelihood-ratio method, because the payoff jumps at the strike.");
+
     py::enum_<mcpricer::Average>(m, "Average")
         .value("ARITHMETIC", mcpricer::Average::Arithmetic)
         .value("GEOMETRIC", mcpricer::Average::Geometric);

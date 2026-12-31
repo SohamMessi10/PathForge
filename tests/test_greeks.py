@@ -88,6 +88,17 @@ def test_pathwise_greeks_match_black_scholes(params, option_type, seed):
     assert_within_4_se(result, mcpricer.black_scholes_greeks(**terms))
 
 
+@pytest.mark.parametrize("seed", [1, 2, 3])
+@pytest.mark.parametrize("option_type", [CALL, PUT])
+@pytest.mark.parametrize("params", CASES)
+def test_likelihood_ratio_greeks_match_the_exact_digital(params, option_type, seed):
+    terms = {**params, "option_type": option_type}
+    result = mcpricer.greeks_digital(**terms, n_paths=N_PATHS, seed=seed)
+    assert_within_4_se(result, mcpricer.digital_greeks(**terms))
+    price = result.price
+    assert abs(price.value - mcpricer.digital(**terms)) < 4.0 * price.std_error
+
+
 def test_the_price_beside_the_greeks_is_price_european_s():
     terms = {**BASE, "option_type": CALL, "n_paths": 50_000, "seed": 9}
     price = mcpricer.price_european(**terms)
@@ -106,18 +117,23 @@ def test_pathwise_delta_is_the_limit_of_bumping_on_the_same_paths():
     assert delta == pytest.approx((up - down) / (2.0 * h), abs=1e-5)
 
 
-def test_greeks_are_bit_identical_for_any_thread_count():
+MC_GREEKS = [mcpricer.greeks_european, mcpricer.greeks_digital]
+
+
+@pytest.mark.parametrize("greeks", MC_GREEKS)
+def test_greeks_are_bit_identical_for_any_thread_count(greeks):
     terms = {**BASE, "option_type": PUT, "n_paths": 250_001, "seed": 11}
-    one = bits(mcpricer.greeks_european(**terms, n_threads=1))
+    one = bits(greeks(**terms, n_threads=1))
     for n_threads in (2, 3, 8, 0):
-        assert bits(mcpricer.greeks_european(**terms, n_threads=n_threads)) == one
+        assert bits(greeks(**terms, n_threads=n_threads)) == one
 
 
+@pytest.mark.parametrize("greeks", MC_GREEKS)
 @pytest.mark.parametrize(
     ("change", "message"),
     [({"vol": 0.0}, "vol"), ({"n_paths": 1}, "n_paths"), ({"n_threads": -1}, "n_threads")],
 )
-def test_greeks_reject_bad_input(change, message):
+def test_greeks_reject_bad_input(greeks, change, message):
     terms = {**BASE, "option_type": CALL, "n_paths": 100, "seed": 1, **change}
     with pytest.raises(ValueError, match=message):
-        mcpricer.greeks_european(**terms)
+        greeks(**terms)

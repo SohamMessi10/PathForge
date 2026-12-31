@@ -27,4 +27,8 @@ struct GreeksResult {
 // Throws std::invalid_argument on invalid input.
 GreeksResult greeks_european(const EuropeanOption& option, const McConfig& config);
 
+// Greeks of a cash-or-nothing option, which pays 1 if S_T ends beyond the strike. Its payoff
+// jumps, so these differentiate the density of S_T instead of the payoff.
+GreeksResult greeks_digital(const EuropeanOption& option, const McConfig& config);
+
 }  // namespace mcpricer

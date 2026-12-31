@@ -150,6 +150,50 @@ def geometric_asian(
     return discount * (strike * _norm_cdf(-d2) - forward * _norm_cdf(-d1))
 
 
+def geometric_asian_greeks(
+    *,
+    option_type: OptionType,
+    spot: float,
+    strike: float,
+    rate: float,
+    vol: float,
+    maturity: float,
+    n_steps: int,
+) -> Greeks:
+    """Exact delta, gamma, vega and rho of the geometric-average Asian option.
+
+    log G is normal with variance s^2 and E[G] = F, so for any input x
+      d(price)/dx = e^{-rT} (N(d1) dF/dx + K n(d2) ds/dx),
+    the discount factor aside (it only depends on the rate).
+    """
+    price = geometric_asian(
+        option_type=option_type,
+        spot=spot,
+        strike=strike,
+        rate=rate,
+        vol=vol,
+        maturity=maturity,
+        n_steps=n_steps,
+    )
+    m = n_steps
+    mean_time = maturity * (m + 1) / (2 * m)  # average of the t_i
+    var_time = maturity * (m + 1) * (2 * m + 1) / (6 * m * m)  # Var(log G) / vol^2
+    sd = vol * math.sqrt(var_time)
+    forward = spot * math.exp((rate - 0.5 * vol * vol) * mean_time + 0.5 * sd * sd)
+    d1 = math.log(forward / strike) / sd + 0.5 * sd
+    d2 = d1 - sd
+    sign = 1.0 if option_type == OptionType.CALL else -1.0
+    discount = math.exp(-rate * maturity)
+    in_forward = sign * discount * _norm_cdf(sign * d1)  # d(price) / dF
+    return Greeks(
+        delta=in_forward * forward / spot,
+        gamma=discount * forward * _norm_pdf(d1) / (spot * spot * sd),
+        vega=in_forward * forward * vol * (var_time - mean_time)
+        + discount * strike * _norm_pdf(d2) * math.sqrt(var_time),
+        rho=in_forward * forward * mean_time - maturity * price,
+    )
+
+
 def _heston_cf(u, *, spot, rate, maturity, v0, kappa, theta, xi, rho):
     """E[exp(i u log S_T)] in the "little Heston trap" form (Albrecher et al. 2007).
 

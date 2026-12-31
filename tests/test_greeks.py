@@ -1,6 +1,7 @@
 """Milestone 11: Greeks, exact and by Monte Carlo."""
 
 import math
+from functools import partial
 
 import pytest
 
@@ -15,7 +16,13 @@ CASES = [
     pytest.param({**BASE, "strike": 130.0, "vol": 0.35, "maturity": 2.0}, id="high-strike-long"),
     pytest.param({**BASE, "rate": -0.01, "maturity": 0.25}, id="negative-rate-short"),
 ]
+M = 12  # averaging dates
 FORMULAS = [
+    pytest.param(
+        partial(mcpricer.geometric_asian, n_steps=M),
+        partial(mcpricer.geometric_asian_greeks, n_steps=M),
+        id="geometric-asian",
+    ),
     pytest.param(mcpricer.black_scholes, mcpricer.black_scholes_greeks, id="vanilla"),
     pytest.param(mcpricer.digital, mcpricer.digital_greeks, id="digital"),
 ]
@@ -53,6 +60,14 @@ def test_a_digital_is_the_slope_of_a_call_in_its_strike(params):
     price = mcpricer.digital(option_type=CALL, **params)
     call = {**params, "option_type": CALL}
     assert price == pytest.approx(-slope(mcpricer.black_scholes, call, "strike", 1e-3), rel=1e-6)
+
+
+@pytest.mark.parametrize("option_type", [CALL, PUT])
+@pytest.mark.parametrize("params", CASES)
+def test_an_asian_with_one_date_has_black_scholes_greeks(params, option_type):
+    params = {**params, "option_type": option_type}
+    one_date = mcpricer.geometric_asian_greeks(**params, n_steps=1)
+    assert one_date == pytest.approx(mcpricer.black_scholes_greeks(**params), rel=1e-12)
 
 
 @pytest.mark.parametrize("name", ["spot", "strike", "vol", "maturity"])

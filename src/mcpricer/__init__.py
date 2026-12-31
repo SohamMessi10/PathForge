@@ -28,6 +28,7 @@ from .reference import (
     digital,
     digital_greeks,
     geometric_asian,
+    geometric_asian_greeks,
     heston,
 )
 
@@ -49,6 +50,7 @@ __all__ = [
     "digital",
     "digital_greeks",
     "geometric_asian",
+    "geometric_asian_greeks",
     "greeks_digital",
     "greeks_european",
     "heston",

@@ -4,6 +4,7 @@
 #include <cstdlib>
 
 #include "mcpricer/european.hpp"
+#include "mcpricer/greeks.hpp"
 #include "mcpricer/heston.hpp"
 #include "mcpricer/local_vol.hpp"
 #include "mcpricer/path_dependent.hpp"
@@ -23,6 +24,18 @@ void check(const char* name, const PricingResult& one, const PricingResult& many
     if (!same) {
         ++failures;
     }
+}
+
+void check(const char* name, const GreeksResult& one, const GreeksResult& many) {
+    const auto as_result = [](const Estimate& e) {
+        return PricingResult{e.value, e.std_error, 0, 0.0};
+    };
+    std::printf("%s Greeks\n", name);
+    check("  price", as_result(one.price), as_result(many.price));
+    check("  delta", as_result(one.delta), as_result(many.delta));
+    check("  gamma", as_result(one.gamma), as_result(many.gamma));
+    check("  vega", as_result(one.vega), as_result(many.vega));
+    check("  rho", as_result(one.rho), as_result(many.rho));
 }
 
 }  // namespace
@@ -98,6 +111,17 @@ int main() {
         for (std::size_t i = 0; i < contracts.size(); ++i) {
             check("local vol", one[i], many[i]);
         }
+    }
+
+    {
+        const AsianOption asian{
+            .terms = terms, .n_steps = 12, .average = Average::Arithmetic};
+        const UpAndOutOption barrier{.terms = terms, .barrier = 130.0, .n_steps = 12};
+        check("european", greeks_european(terms, config(1)), greeks_european(terms, config(8)));
+        check("digital", greeks_digital(terms, config(1)), greeks_digital(terms, config(8)));
+        check("asian", greeks_asian(asian, config(1)), greeks_asian(asian, config(8)));
+        check("up-and-out", greeks_up_and_out(barrier, config(1)),
+              greeks_up_and_out(barrier, config(8)));
     }
 
     std::printf("%s\n", failures == 0 ? "all identical" : "MISMATCH");

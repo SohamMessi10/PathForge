@@ -17,6 +17,7 @@ BENCHMARKS = [
     ("variance_reduction", []),
     ("numpy_comparison", []),
     ("qmc_convergence", []),
+    ("greeks_methods", []),
     ("heston_convergence", ["--max-log2", "10"]),
     ("local_vol_repricing", []),
 ]

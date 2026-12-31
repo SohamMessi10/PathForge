@@ -6,7 +6,7 @@ from functools import partial
 import pytest
 
 import mcpricer
-from mcpricer import OptionType
+from mcpricer import Average, OptionType
 
 CALL, PUT = OptionType.CALL, OptionType.PUT
 BASE = {"spot": 100.0, "strike": 100.0, "rate": 0.05, "vol": 0.2, "maturity": 1.0}
@@ -114,6 +114,56 @@ def test_likelihood_ratio_greeks_match_the_exact_digital(params, option_type, se
     assert abs(price.value - mcpricer.digital(**terms)) < 4.0 * price.std_error
 
 
+@pytest.mark.parametrize("seed", [1, 2])
+@pytest.mark.parametrize("option_type", [CALL, PUT])
+@pytest.mark.parametrize("params", CASES)
+def test_geometric_asian_greeks_match_the_closed_form(params, option_type, seed):
+    terms = {**params, "option_type": option_type, "n_steps": M}
+    result = mcpricer.greeks_asian(**terms, average=Average.GEOMETRIC, n_paths=N_PATHS, seed=seed)
+    assert_within_4_se(result, mcpricer.geometric_asian_greeks(**terms))
+
+
+@pytest.mark.parametrize("name", ["spot", "vol", "rate"])
+@pytest.mark.parametrize("option_type", [CALL, PUT])
+def test_arithmetic_asian_greeks_match_bumping_on_the_same_paths(option_type, name):
+    # No closed form here. On the same draws a small bump gives the same first derivative, up to
+    # the few paths whose average ends within the bump of the strike.
+    terms = {**BASE, "option_type": option_type, "n_steps": M, "n_paths": 50_000, "seed": 6}
+    h = 1e-6 * terms[name]
+    up = mcpricer.price_asian(**{**terms, name: terms[name] + h}).estimate
+    down = mcpricer.price_asian(**{**terms, name: terms[name] - h}).estimate
+    greek = {"spot": "delta", "vol": "vega", "rate": "rho"}[name]
+    result = getattr(mcpricer.greeks_asian(**terms), greek)
+    assert result.value == pytest.approx((up - down) / (2.0 * h), rel=1e-4)
+
+
+def test_arithmetic_asian_gamma_matches_the_slope_of_its_delta():
+    terms = {**BASE, "option_type": CALL, "n_steps": 4}
+    h = 1.0
+    run = partial(mcpricer.greeks_asian, n_paths=1_000_000)
+    up = run(**{**terms, "spot": 100.0 + h}, seed=1).delta
+    down = run(**{**terms, "spot": 100.0 - h}, seed=2).delta
+    gamma = run(**terms, seed=3).gamma
+    slope_se = math.hypot(up.std_error, down.std_error) / (2.0 * h)
+    difference = gamma.value - (up.value - down.value) / (2.0 * h)
+    assert abs(difference) < 4.0 * math.hypot(gamma.std_error, slope_se)
+
+
+@pytest.mark.parametrize("average", [Average.ARITHMETIC, Average.GEOMETRIC])
+def test_an_asian_with_one_date_is_the_european(average):
+    terms = {**BASE, "option_type": PUT, "n_paths": 20_000, "seed": 5}
+    asian = mcpricer.greeks_asian(**terms, n_steps=1, average=average)
+    european = mcpricer.greeks_european(**terms)
+    for name in ("price", *NAMES):
+        assert getattr(asian, name).value == pytest.approx(getattr(european, name).value, rel=1e-11)
+
+
+def test_the_price_beside_the_asian_greeks_is_price_asian_s():
+    terms = {**BASE, "option_type": CALL, "n_steps": M, "n_paths": 50_000, "seed": 9}
+    price = mcpricer.price_asian(**terms).estimate
+    assert mcpricer.greeks_asian(**terms).price.value == pytest.approx(price, rel=1e-12)
+
+
 def test_the_price_beside_the_greeks_is_price_european_s():
     terms = {**BASE, "option_type": CALL, "n_paths": 50_000, "seed": 9}
     price = mcpricer.price_european(**terms)
@@ -132,7 +182,11 @@ def test_pathwise_delta_is_the_limit_of_bumping_on_the_same_paths():
     assert delta == pytest.approx((up - down) / (2.0 * h), abs=1e-5)
 
 
-MC_GREEKS = [mcpricer.greeks_european, mcpricer.greeks_digital]
+MC_GREEKS = [
+    pytest.param(mcpricer.greeks_european, id="european"),
+    pytest.param(mcpricer.greeks_digital, id="digital"),
+    pytest.param(partial(mcpricer.greeks_asian, n_steps=M), id="asian"),
+]
 
 
 @pytest.mark.parametrize("greeks", MC_GREEKS)
@@ -152,3 +206,9 @@ def test_greeks_reject_bad_input(greeks, change, message):
     terms = {**BASE, "option_type": CALL, "n_paths": 100, "seed": 1, **change}
     with pytest.raises(ValueError, match=message):
         greeks(**terms)
+
+
+@pytest.mark.parametrize("n_steps", [0, 100_001])
+def test_path_greeks_reject_bad_step_counts(n_steps):
+    with pytest.raises(ValueError, match="n_steps"):
+        mcpricer.greeks_asian(**BASE, option_type=CALL, n_steps=n_steps, n_paths=100, seed=1)

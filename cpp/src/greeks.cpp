@@ -44,6 +44,10 @@ struct GreekStats {
     }
 };
 
+void validate_steps(int n_steps) {
+    require(n_steps >= 1 && n_steps <= kMaxSteps, "n_steps must be between 1 and 100000");
+}
+
 void validate_config(const McConfig& config) {
     validate_paths_and_threads(config);
     require(!config.antithetic, "antithetic=True is not supported for Greeks");
@@ -152,6 +156,61 @@ GreeksResult greeks_digital(const EuropeanOption& option, const McConfig& config
                    const bool pays = is_call ? z > z_strike : z < z_strike;
                    return pays ? scores.weigh(1.0, z) : Sample{};
                });
+}
+
+GreeksResult greeks_asian(const AsianOption& option, const McConfig& config) {
+    const EuropeanOption& terms = option.terms;
+    validate_terms(terms);
+    validate_steps(option.n_steps);
+    validate_config(config);
+
+    const int n_steps = option.n_steps;
+    const double m = static_cast<double>(n_steps);
+    const double spot = terms.spot;
+    const double strike = terms.strike;
+    const double vol = terms.vol;
+    const double maturity = terms.maturity;
+    const double dt = maturity / m;
+    const double root_dt = std::sqrt(dt);
+    const double log_spot = std::log(spot);
+    const double drift = (terms.rate - 0.5 * vol * vol) * dt;
+    const double sign = terms.type == OptionType::Call ? 1.0 : -1.0;
+    const bool arithmetic = option.average == Average::Arithmetic;
+
+    return run(config, std::exp(-terms.rate * maturity), [=](auto& rng) noexcept -> Sample {
+        // For the average A, accumulate A itself, dA/dvol and dA/drate. For the arithmetic
+        // average these are means of S(t_i), S(t_i) (W(t_i) - vol t_i) and S(t_i) t_i; for the
+        // geometric one they are the means of the logs, multiplied by G at the end.
+        double log_s = log_spot;
+        double w = 0.0;
+        double first_z = 0.0;
+        double sum = 0.0;
+        double sum_vol = 0.0;
+        double sum_rate = 0.0;
+        for (int k = 1; k <= n_steps; ++k) {
+            const double z = inv_norm_cdf(rng.uniform_open());
+            if (k == 1) {
+                first_z = z;
+            }
+            log_s += drift + vol * root_dt * z;
+            w += root_dt * z;
+            const double t = dt * static_cast<double>(k);
+            const double weight = arithmetic ? std::exp(log_s) : 1.0;
+            sum += arithmetic ? weight : log_s;
+            sum_vol += weight * (w - vol * t);
+            sum_rate += weight * t;
+        }
+        const double average = arithmetic ? sum / m : std::exp(sum / m);
+        const double scale = arithmetic ? 1.0 / m : average / m;
+        const double payoff = sign * (average - strike);
+        if (!(payoff > 0.0)) {
+            return {};
+        }
+        // S_0 only enters the density through the first step, so gamma's score uses that Z.
+        return {payoff, sign * average / spot,
+                sign * strike * first_z / (spot * spot * vol * root_dt), sign * scale * sum_vol,
+                sign * scale * sum_rate - maturity * payoff};
+    });
 }
 
 }  // namespace mcpricer

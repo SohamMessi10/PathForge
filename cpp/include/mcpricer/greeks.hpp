@@ -4,6 +4,7 @@
 #include <cstdint>
 
 #include "mcpricer/european.hpp"
+#include "mcpricer/path_dependent.hpp"
 
 namespace mcpricer {
 
@@ -30,5 +31,9 @@ GreeksResult greeks_european(const EuropeanOption& option, const McConfig& confi
 // Greeks of a cash-or-nothing option, which pays 1 if S_T ends beyond the strike. Its payoff
 // jumps, so these differentiate the density of S_T instead of the payoff.
 GreeksResult greeks_digital(const EuropeanOption& option, const McConfig& config);
+
+// Greeks of an Asian option, along the paths. Gamma's standard error grows with n_steps,
+// because its score uses only the first time step.
+GreeksResult greeks_asian(const AsianOption& option, const McConfig& config);
 
 }  // namespace mcpricer

@@ -17,11 +17,20 @@ from ._core import (
     price_qmc,
     price_up_and_out,
 )
-from .reference import black_scholes, geometric_asian, heston
+from .reference import (
+    Greeks,
+    black_scholes,
+    black_scholes_greeks,
+    digital,
+    digital_greeks,
+    geometric_asian,
+    heston,
+)
 
 __version__ = version("mcpricer")
 __all__ = [
     "Average",
+    "Greeks",
     "OptionType",
     "PathContract",
     "PathPayoff",
@@ -29,7 +38,10 @@ __all__ = [
     "PricingResult",
     "__version__",
     "black_scholes",
+    "black_scholes_greeks",
     "build_info",
+    "digital",
+    "digital_greeks",
     "geometric_asian",
     "heston",
     "price_asian",

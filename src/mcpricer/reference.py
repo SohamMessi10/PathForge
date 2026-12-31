@@ -2,12 +2,26 @@
 
 import cmath
 import math
+from typing import NamedTuple
 
 from ._core import OptionType
 
 
+class Greeks(NamedTuple):
+    """Exact sensitivities of a price. vega is per 1.0 of vol and rho per 1.0 of rate."""
+
+    delta: float
+    gamma: float
+    vega: float
+    rho: float
+
+
 def _norm_cdf(x: float) -> float:
     return 0.5 * math.erfc(-x / math.sqrt(2.0))
+
+
+def _norm_pdf(x: float) -> float:
+    return math.exp(-0.5 * x * x) / math.sqrt(2.0 * math.pi)
 
 
 def _validate(spot, strike, rate, vol, maturity):
@@ -36,6 +50,71 @@ def black_scholes(
     if option_type == OptionType.CALL:
         return spot * _norm_cdf(d1) - strike * discount * _norm_cdf(d2)
     return strike * discount * _norm_cdf(-d2) - spot * _norm_cdf(-d1)
+
+
+def black_scholes_greeks(
+    *,
+    option_type: OptionType,
+    spot: float,
+    strike: float,
+    rate: float,
+    vol: float,
+    maturity: float,
+) -> Greeks:
+    """Black–Scholes delta, gamma, vega and rho of a European call or put (no dividends)."""
+    _validate(spot, strike, rate, vol, maturity)
+    std_dev = vol * math.sqrt(maturity)
+    d1 = (math.log(spot / strike) + (rate + 0.5 * vol * vol) * maturity) / std_dev
+    d2 = d1 - std_dev
+    sign = 1.0 if option_type == OptionType.CALL else -1.0
+    return Greeks(
+        delta=sign * _norm_cdf(sign * d1),
+        gamma=_norm_pdf(d1) / (spot * std_dev),
+        vega=spot * _norm_pdf(d1) * math.sqrt(maturity),
+        rho=sign * strike * maturity * math.exp(-rate * maturity) * _norm_cdf(sign * d2),
+    )
+
+
+def digital(
+    *,
+    option_type: OptionType,
+    spot: float,
+    strike: float,
+    rate: float,
+    vol: float,
+    maturity: float,
+) -> float:
+    """Cash-or-nothing option: pays 1 if S_T > strike (call) or S_T < strike (put)."""
+    _validate(spot, strike, rate, vol, maturity)
+    std_dev = vol * math.sqrt(maturity)
+    d2 = (math.log(spot / strike) + (rate - 0.5 * vol * vol) * maturity) / std_dev
+    sign = 1.0 if option_type == OptionType.CALL else -1.0
+    return math.exp(-rate * maturity) * _norm_cdf(sign * d2)
+
+
+def digital_greeks(
+    *,
+    option_type: OptionType,
+    spot: float,
+    strike: float,
+    rate: float,
+    vol: float,
+    maturity: float,
+) -> Greeks:
+    """Exact delta, gamma, vega and rho of the cash-or-nothing option."""
+    _validate(spot, strike, rate, vol, maturity)
+    std_dev = vol * math.sqrt(maturity)
+    d2 = (math.log(spot / strike) + (rate - 0.5 * vol * vol) * maturity) / std_dev
+    d1 = d2 + std_dev
+    sign = 1.0 if option_type == OptionType.CALL else -1.0
+    discount = math.exp(-rate * maturity)
+    density = sign * discount * _norm_pdf(d2)  # d(price) / d(d2)
+    return Greeks(
+        delta=density / (spot * std_dev),
+        gamma=-density * d1 / (spot * std_dev) ** 2,
+        vega=-density * d1 / vol,
+        rho=density * math.sqrt(maturity) / vol - maturity * discount * _norm_cdf(sign * d2),
+    )
 
 
 def geometric_asian(

@@ -4,12 +4,15 @@ from importlib.metadata import version
 
 from ._core import (
     Average,
+    Estimate,
+    GreeksResult,
     OptionType,
     PathContract,
     PathPayoff,
     Payoff,
     PricingResult,
     build_info,
+    greeks_european,
     price_asian,
     price_european,
     price_heston,
@@ -30,7 +33,9 @@ from .reference import (
 __version__ = version("mcpricer")
 __all__ = [
     "Average",
+    "Estimate",
     "Greeks",
+    "GreeksResult",
     "OptionType",
     "PathContract",
     "PathPayoff",
@@ -43,6 +48,7 @@ __all__ = [
     "digital",
     "digital_greeks",
     "geometric_asian",
+    "greeks_european",
     "heston",
     "price_asian",
     "price_european",

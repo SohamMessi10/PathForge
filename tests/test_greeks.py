@@ -60,3 +60,64 @@ def test_a_digital_is_the_slope_of_a_call_in_its_strike(params):
 def test_exact_greeks_reject_bad_input(greeks, name):
     with pytest.raises(ValueError, match=name):
         greeks(option_type=CALL, **{**BASE, name: 0.0})
+
+
+# Monte Carlo ---------------------------------------------------------------------------------
+
+NAMES = ("delta", "gamma", "vega", "rho")
+N_PATHS = 200_000
+
+
+def assert_within_4_se(result, exact):
+    for name in NAMES:
+        estimate = getattr(result, name)
+        assert estimate.std_error > 0.0, name
+        assert abs(estimate.value - getattr(exact, name)) < 4.0 * estimate.std_error, name
+
+
+def bits(result):
+    return [(e.value, e.std_error) for e in (getattr(result, name) for name in ("price", *NAMES))]
+
+
+@pytest.mark.parametrize("seed", [1, 2, 3])
+@pytest.mark.parametrize("option_type", [CALL, PUT])
+@pytest.mark.parametrize("params", CASES)
+def test_pathwise_greeks_match_black_scholes(params, option_type, seed):
+    terms = {**params, "option_type": option_type}
+    result = mcpricer.greeks_european(**terms, n_paths=N_PATHS, seed=seed)
+    assert_within_4_se(result, mcpricer.black_scholes_greeks(**terms))
+
+
+def test_the_price_beside_the_greeks_is_price_european_s():
+    terms = {**BASE, "option_type": CALL, "n_paths": 50_000, "seed": 9}
+    price = mcpricer.price_european(**terms)
+    beside = mcpricer.greeks_european(**terms).price
+    assert (beside.value, beside.std_error) == (price.estimate, price.std_error)
+
+
+def test_pathwise_delta_is_the_limit_of_bumping_on_the_same_paths():
+    # On the same draws, a tiny bump and the pathwise formula differ only in the few paths that
+    # end within the bump of the strike.
+    terms = {**BASE, "option_type": CALL, "n_paths": 50_000, "seed": 4}
+    h = 1e-4
+    up = mcpricer.price_european(**{**terms, "spot": 100.0 + h}).estimate
+    down = mcpricer.price_european(**{**terms, "spot": 100.0 - h}).estimate
+    delta = mcpricer.greeks_european(**terms).delta.value
+    assert delta == pytest.approx((up - down) / (2.0 * h), abs=1e-5)
+
+
+def test_greeks_are_bit_identical_for_any_thread_count():
+    terms = {**BASE, "option_type": PUT, "n_paths": 250_001, "seed": 11}
+    one = bits(mcpricer.greeks_european(**terms, n_threads=1))
+    for n_threads in (2, 3, 8, 0):
+        assert bits(mcpricer.greeks_european(**terms, n_threads=n_threads)) == one
+
+
+@pytest.mark.parametrize(
+    ("change", "message"),
+    [({"vol": 0.0}, "vol"), ({"n_paths": 1}, "n_paths"), ({"n_threads": -1}, "n_threads")],
+)
+def test_greeks_reject_bad_input(change, message):
+    terms = {**BASE, "option_type": CALL, "n_paths": 100, "seed": 1, **change}
+    with pytest.raises(ValueError, match=message):
+        mcpricer.greeks_european(**terms)

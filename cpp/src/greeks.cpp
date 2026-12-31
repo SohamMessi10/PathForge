@@ -1,0 +1,110 @@
+// Monte Carlo Greeks without re-pricing at bumped inputs.
+//
+// Pathwise: hold Z fixed and differentiate the discounted payoff itself. Valid when the payoff
+// is continuous in the input, which a call or put is, since it has a kink but no jump.
+// References: Glasserman, Monte Carlo Methods in Financial Engineering, sections 7.2 and 7.3.
+#include "mcpricer/greeks.hpp"
+
+#include <algorithm>
+#include <array>
+#include <chrono>
+#include <cmath>
+#include <cstddef>
+
+#include "mcpricer/normal.hpp"
+#include "mcpricer/parallel.hpp"
+#include "mcpricer/rng.hpp"
+#include "mcpricer/stats.hpp"
+#include "mcpricer/validate.hpp"
+
+namespace mcpricer {
+
+namespace {
+
+using Clock = std::chrono::steady_clock;
+
+enum Index : std::size_t { kPrice, kDelta, kGamma, kVega, kRho, kCount };
+using Sample = std::array<double, kCount>;
+
+// One RunningStats per quantity, all from the same paths.
+struct GreekStats {
+    std::array<RunningStats, kCount> each;
+
+    void add(const Sample& sample) noexcept {
+        for (std::size_t i = 0; i < kCount; ++i) {
+            each[i].add(sample[i]);
+        }
+    }
+    void merge(const GreekStats& other) noexcept {
+        for (std::size_t i = 0; i < kCount; ++i) {
+            each[i].merge(other.each[i]);
+        }
+    }
+};
+
+void validate_config(const McConfig& config) {
+    validate_paths_and_threads(config);
+    require(!config.antithetic, "antithetic=True is not supported for Greeks");
+    require(!config.control_variate, "control_variate=True is not supported for Greeks");
+}
+
+// Runs sample_path(rng) once per path. Each chunk's numbers depend only on (seed, chunk), and
+// chunks are merged in order, so the result has the same bits for any thread count.
+template <class SamplePath>
+GreeksResult run(const McConfig& config, double discount, const SamplePath& sample_path) {
+    const auto start = Clock::now();
+    const auto n_paths = static_cast<std::uint64_t>(config.n_paths);
+    const std::uint64_t n_chunks = (n_paths + kPathsPerChunk - 1) / kPathsPerChunk;
+    const unsigned n_threads = resolve_thread_count(config.n_threads, n_chunks);
+
+    const GreekStats stats = run_chunks(n_chunks, n_threads, [&](std::uint64_t chunk) noexcept {
+        auto rng = chunk_generator(config.seed, chunk);
+        const std::uint64_t count = std::min(kPathsPerChunk, n_paths - chunk * kPathsPerChunk);
+        GreekStats partial;
+        for (std::uint64_t i = 0; i < count; ++i) {
+            partial.add(sample_path(rng));
+        }
+        return partial;
+    });
+
+    const auto estimate = [&](Index i) {
+        const RunningStats& s = stats.each[i];
+        return Estimate{discount * s.mean,
+                        discount * std::sqrt(s.variance() / static_cast<double>(n_paths))};
+    };
+    const std::chrono::duration<double> elapsed = Clock::now() - start;
+    return {estimate(kPrice), estimate(kDelta), estimate(kGamma), estimate(kVega),
+            estimate(kRho),   n_paths,          elapsed.count()};
+}
+
+}  // namespace
+
+GreeksResult greeks_european(const EuropeanOption& option, const McConfig& config) {
+    validate_terms(option);
+    validate_config(config);
+
+    const double spot = option.spot;
+    const double strike = option.strike;
+    const double maturity = option.maturity;
+    const double root_t = std::sqrt(maturity);
+    const double diffusion = option.vol * root_t;
+    const double drift = (option.rate - 0.5 * option.vol * option.vol) * maturity;
+    const double sign = option.type == OptionType::Call ? 1.0 : -1.0;
+
+    return run(config, std::exp(-option.rate * maturity), [=](auto& rng) noexcept -> Sample {
+        const double z = inv_norm_cdf(rng.uniform_open());
+        const double s_t = spot * std::exp(drift + diffusion * z);
+        const double payoff = sign * (s_t - strike);
+        if (!(payoff > 0.0)) {
+            return {};
+        }
+        // S_T is proportional to S_0, and dS_T / dvol = S_T (sqrt(T) Z - vol T). The rate moves
+        // both S_T and the discount factor; for a call or put only the strike's part is left.
+        // The delta jumps at the strike, so gamma can't be found the same way: it differentiates
+        // the likelihood-ratio delta, payoff * Z / (S_0 vol sqrt(T)), along the path instead.
+        return {payoff, sign * s_t / spot, sign * strike * z / (spot * spot * diffusion),
+                sign * s_t * (root_t * z - option.vol * maturity), sign * strike * maturity};
+    });
+}
+
+}  // namespace mcpricer
